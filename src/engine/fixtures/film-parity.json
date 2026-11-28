@@ -1,0 +1,558 @@
+{
+  "source": "darktable c247126f9a7a2c3cdfc0f675a7698c24710438ca; pack 0.3.3; Rec.2020 setters; no grain, boost, glare or print diffusion; scanner USM 0.7/0.7; auto slide levels",
+  "W": 64,
+  "H": 40,
+  "pixelUm": 50,
+  "cases": [
+    {
+      "film": "fujifilm_c200",
+      "file": "film-parity.fujifilm_c200.base.f32",
+      "optics": false,
+      "pixelUm": 50,
+      "family": 0,
+      "origin": [
+        0,
+        0
+      ]
+    },
+    {
+      "film": "fujifilm_c200",
+      "file": "film-parity.fujifilm_c200.optics.f32",
+      "optics": true,
+      "pixelUm": 50,
+      "family": 0,
+      "origin": [
+        0,
+        0
+      ]
+    },
+    {
+      "film": "fujifilm_pro_400h",
+      "file": "film-parity.fujifilm_pro_400h.base.f32",
+      "optics": false,
+      "pixelUm": 50,
+      "family": 0,
+      "origin": [
+        0,
+        0
+      ]
+    },
+    {
+      "film": "fujifilm_pro_400h",
+      "file": "film-parity.fujifilm_pro_400h.optics.f32",
+      "optics": true,
+      "pixelUm": 50,
+      "family": 0,
+      "origin": [
+        0,
+        0
+      ]
+    },
+    {
+      "film": "fujifilm_provia_100f",
+      "file": "film-parity.fujifilm_provia_100f.base.f32",
+      "optics": false,
+      "pixelUm": 50,
+      "family": 0,
+      "origin": [
+        0,
+        0
+      ]
+    },
+    {
+      "film": "fujifilm_provia_100f",
+      "file": "film-parity.fujifilm_provia_100f.optics.f32",
+      "optics": true,
+      "pixelUm": 50,
+      "family": 0,
+      "origin": [
+        0,
+        0
+      ]
+    },
+    {
+      "film": "fujifilm_velvia_100",
+      "file": "film-parity.fujifilm_velvia_100.base.f32",
+      "optics": false,
+      "pixelUm": 50,
+      "family": 0,
+      "origin": [
+        0,
+        0
+      ]
+    },
+    {
+      "film": "fujifilm_velvia_100",
+      "file": "film-parity.fujifilm_velvia_100.optics.f32",
+      "optics": true,
+      "pixelUm": 50,
+      "family": 0,
+      "origin": [
+        0,
+        0
+      ]
+    },
+    {
+      "film": "fujifilm_xtra_400",
+      "file": "film-parity.fujifilm_xtra_400.base.f32",
+      "optics": false,
+      "pixelUm": 50,
+      "family": 0,
+      "origin": [
+        0,
+        0
+      ]
+    },
+    {
+      "film": "fujifilm_xtra_400",
+      "file": "film-parity.fujifilm_xtra_400.optics.f32",
+      "optics": true,
+      "pixelUm": 50,
+      "family": 0,
+      "origin": [
+        0,
+        0
+      ]
+    },
+    {
+      "film": "kodak_doublex",
+      "file": "film-parity.kodak_doublex.base.f32",
+      "optics": false,
+      "pixelUm": 50,
+      "family": 0,
+      "origin": [
+        0,
+        0
+      ]
+    },
+    {
+      "film": "kodak_doublex",
+      "file": "film-parity.kodak_doublex.optics.f32",
+      "optics": true,
+      "pixelUm": 50,
+      "family": 0,
+      "origin": [
+        0,
+        0
+      ]
+    },
+    {
+      "film": "kodak_ektachrome_100",
+      "file": "film-parity.kodak_ektachrome_100.base.f32",
+      "optics": false,
+      "pixelUm": 50,
+      "family": 0,
+      "origin": [
+        0,
+        0
+      ]
+    },
+    {
+      "film": "kodak_ektachrome_100",
+      "file": "film-parity.kodak_ektachrome_100.optics.f32",
+      "optics": true,
+      "pixelUm": 50,
+      "family": 0,
+      "origin": [
+        0,
+        0
+      ]
+    },
+    {
+      "film": "kodak_ektar_100",
+      "file": "film-parity.kodak_ektar_100.base.f32",
+      "optics": false,
+      "pixelUm": 50,
+      "family": 0,
+      "origin": [
+        0,
+        0
+      ]
+    },
+    {
+      "film": "kodak_ektar_100",
+      "file": "film-parity.kodak_ektar_100.optics.f32",
+      "optics": true,
+      "pixelUm": 50,
+      "family": 0,
+      "origin": [
+        0,
+        0
+      ]
+    },
+    {
+      "film": "kodak_gold_200",
+      "file": "film-parity.kodak_gold_200.base.f32",
+      "optics": false,
+      "pixelUm": 50,
+      "family": 0,
+      "origin": [
+        0,
+        0
+      ]
+    },
+    {
+      "film": "kodak_gold_200",
+      "file": "film-parity.kodak_gold_200.optics.f32",
+      "optics": true,
+      "pixelUm": 50,
+      "family": 0,
+      "origin": [
+        0,
+        0
+      ]
+    },
+    {
+      "film": "kodak_kodachrome_64",
+      "file": "film-parity.kodak_kodachrome_64.base.f32",
+      "optics": false,
+      "pixelUm": 50,
+      "family": 0,
+      "origin": [
+        0,
+        0
+      ]
+    },
+    {
+      "film": "kodak_kodachrome_64",
+      "file": "film-parity.kodak_kodachrome_64.optics.f32",
+      "optics": true,
+      "pixelUm": 50,
+      "family": 0,
+      "origin": [
+        0,
+        0
+      ]
+    },
+    {
+      "film": "kodak_portra_160",
+      "file": "film-parity.kodak_portra_160.base.f32",
+      "optics": false,
+      "pixelUm": 50,
+      "family": 0,
+      "origin": [
+        0,
+        0
+      ]
+    },
+    {
+      "film": "kodak_portra_160",
+      "file": "film-parity.kodak_portra_160.optics.f32",
+      "optics": true,
+      "pixelUm": 50,
+      "family": 0,
+      "origin": [
+        0,
+        0
+      ]
+    },
+    {
+      "film": "kodak_portra_400",
+      "file": "film-parity.kodak_portra_400.base.f32",
+      "optics": false,
+      "pixelUm": 50,
+      "family": 0,
+      "origin": [
+        0,
+        0
+      ]
+    },
+    {
+      "film": "kodak_portra_400",
+      "file": "film-parity.kodak_portra_400.optics.f32",
+      "optics": true,
+      "pixelUm": 50,
+      "family": 0,
+      "origin": [
+        0,
+        0
+      ]
+    },
+    {
+      "film": "kodak_portra_800",
+      "file": "film-parity.kodak_portra_800.base.f32",
+      "optics": false,
+      "pixelUm": 50,
+      "family": 0,
+      "origin": [
+        0,
+        0
+      ]
+    },
+    {
+      "film": "kodak_portra_800",
+      "file": "film-parity.kodak_portra_800.optics.f32",
+      "optics": true,
+      "pixelUm": 50,
+      "family": 0,
+      "origin": [
+        0,
+        0
+      ]
+    },
+    {
+      "film": "kodak_portra_800_push1",
+      "file": "film-parity.kodak_portra_800_push1.base.f32",
+      "optics": false,
+      "pixelUm": 50,
+      "family": 0,
+      "origin": [
+        0,
+        0
+      ]
+    },
+    {
+      "film": "kodak_portra_800_push1",
+      "file": "film-parity.kodak_portra_800_push1.optics.f32",
+      "optics": true,
+      "pixelUm": 50,
+      "family": 0,
+      "origin": [
+        0,
+        0
+      ]
+    },
+    {
+      "film": "kodak_portra_800_push2",
+      "file": "film-parity.kodak_portra_800_push2.base.f32",
+      "optics": false,
+      "pixelUm": 50,
+      "family": 0,
+      "origin": [
+        0,
+        0
+      ]
+    },
+    {
+      "film": "kodak_portra_800_push2",
+      "file": "film-parity.kodak_portra_800_push2.optics.f32",
+      "optics": true,
+      "pixelUm": 50,
+      "family": 0,
+      "origin": [
+        0,
+        0
+      ]
+    },
+    {
+      "film": "kodak_trix",
+      "file": "film-parity.kodak_trix.base.f32",
+      "optics": false,
+      "pixelUm": 50,
+      "family": 0,
+      "origin": [
+        0,
+        0
+      ]
+    },
+    {
+      "film": "kodak_trix",
+      "file": "film-parity.kodak_trix.optics.f32",
+      "optics": true,
+      "pixelUm": 50,
+      "family": 0,
+      "origin": [
+        0,
+        0
+      ]
+    },
+    {
+      "film": "kodak_ultramax_400",
+      "file": "film-parity.kodak_ultramax_400.base.f32",
+      "optics": false,
+      "pixelUm": 50,
+      "family": 0,
+      "origin": [
+        0,
+        0
+      ]
+    },
+    {
+      "film": "kodak_ultramax_400",
+      "file": "film-parity.kodak_ultramax_400.optics.f32",
+      "optics": true,
+      "pixelUm": 50,
+      "family": 0,
+      "origin": [
+        0,
+        0
+      ]
+    },
+    {
+      "film": "kodak_verita_200d",
+      "file": "film-parity.kodak_verita_200d.base.f32",
+      "optics": false,
+      "pixelUm": 50,
+      "family": 0,
+      "origin": [
+        0,
+        0
+      ]
+    },
+    {
+      "film": "kodak_verita_200d",
+      "file": "film-parity.kodak_verita_200d.optics.f32",
+      "optics": true,
+      "pixelUm": 50,
+      "family": 0,
+      "origin": [
+        0,
+        0
+      ]
+    },
+    {
+      "film": "kodak_vision3_200t",
+      "file": "film-parity.kodak_vision3_200t.base.f32",
+      "optics": false,
+      "pixelUm": 50,
+      "family": 0,
+      "origin": [
+        0,
+        0
+      ]
+    },
+    {
+      "film": "kodak_vision3_200t",
+      "file": "film-parity.kodak_vision3_200t.optics.f32",
+      "optics": true,
+      "pixelUm": 50,
+      "family": 0,
+      "origin": [
+        0,
+        0
+      ]
+    },
+    {
+      "film": "kodak_vision3_250d",
+      "file": "film-parity.kodak_vision3_250d.base.f32",
+      "optics": false,
+      "pixelUm": 50,
+      "family": 0,
+      "origin": [
+        0,
+        0
+      ]
+    },
+    {
+      "film": "kodak_vision3_250d",
+      "file": "film-parity.kodak_vision3_250d.optics.f32",
+      "optics": true,
+      "pixelUm": 50,
+      "family": 0,
+      "origin": [
+        0,
+        0
+      ]
+    },
+    {
+      "film": "kodak_vision3_500t",
+      "file": "film-parity.kodak_vision3_500t.base.f32",
+      "optics": false,
+      "pixelUm": 50,
+      "family": 0,
+      "origin": [
+        0,
+        0
+      ]
+    },
+    {
+      "film": "kodak_vision3_500t",
+      "file": "film-parity.kodak_vision3_500t.optics.f32",
+      "optics": true,
+      "pixelUm": 50,
+      "family": 0,
+      "origin": [
+        0,
+        0
+      ]
+    },
+    {
+      "film": "kodak_vision3_50d",
+      "file": "film-parity.kodak_vision3_50d.base.f32",
+      "optics": false,
+      "pixelUm": 50,
+      "family": 0,
+      "origin": [
+        0,
+        0
+      ]
+    },
+    {
+      "film": "kodak_vision3_50d",
+      "file": "film-parity.kodak_vision3_50d.optics.f32",
+      "optics": true,
+      "pixelUm": 50,
+      "family": 0,
+      "origin": [
+        0,
+        0
+      ]
+    },
+    {
+      "film": "kodak_gold_200",
+      "file": "film-parity.kodak_gold_200.wide0.f32",
+      "optics": true,
+      "pixelUm": 6,
+      "family": 0,
+      "origin": [
+        7,
+        11
+      ]
+    },
+    {
+      "film": "fujifilm_provia_100f",
+      "file": "film-parity.fujifilm_provia_100f.wide0.f32",
+      "optics": true,
+      "pixelUm": 6,
+      "family": 0,
+      "origin": [
+        7,
+        11
+      ]
+    },
+    {
+      "film": "kodak_doublex",
+      "file": "film-parity.kodak_doublex.wide0.f32",
+      "optics": true,
+      "pixelUm": 6,
+      "family": 0,
+      "origin": [
+        7,
+        11
+      ]
+    },
+    {
+      "film": "kodak_gold_200",
+      "file": "film-parity.kodak_gold_200.wide1.f32",
+      "optics": true,
+      "pixelUm": 6,
+      "family": 1,
+      "origin": [
+        7,
+        11
+      ]
+    },
+    {
+      "film": "kodak_gold_200",
+      "file": "film-parity.kodak_gold_200.wide2.f32",
+      "optics": true,
+      "pixelUm": 6,
+      "family": 2,
+      "origin": [
+        7,
+        11
+      ]
+    },
+    {
+      "film": "kodak_gold_200",
+      "file": "film-parity.kodak_gold_200.wide3.f32",
+      "optics": true,
+      "pixelUm": 6,
+      "family": 3,
+      "origin": [
+        7,
+        11
+      ]
+    }
+  ]
+}

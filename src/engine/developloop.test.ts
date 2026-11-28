@@ -20,6 +20,7 @@ vi.mock('./engine', () => ({
     waiting() { return false; }
     filmBakeOwed() { return engine.bakeOwed; }
     render = engine.render;
+    fencePresentation() {}
     validateCaptureCache() {}
     clearCaptureCache() { engine.captureReady = false; }
     captureReady() { return engine.captureReady; }
@@ -51,6 +52,9 @@ vi.mock('./engine', () => ({
     dispose() {}
   },
 }));
+
+const pan = vi.hoisted(() => ({ draw: vi.fn(() => false), save: vi.fn(), dispose: vi.fn() }));
+vi.mock('./panpreview', () => ({ PanPreview: class { draw = pan.draw; save = pan.save; dispose = pan.dispose; } }));
 
 // Model event-loop turns separately from timers. Message tasks run on the next turn;
 // nested timers in WKWebView have a minimum delay even when the GPU is already idle.
@@ -88,6 +92,7 @@ beforeEach(() => {
   Object.assign(engine, { passes: 0, finished: 0, cancelled: 0, idle: true, passMs: 0, bakeOwed: false });
   Object.assign(engine, { capturePasses: 0, captureFinished: 0, captureCancelled: 0, captureStarted: 0, captureReady: false });
   engine.render.mockReset(); engine.uploaded = [];
+  pan.draw.mockReset().mockReturnValue(false); pan.save.mockReset(); pan.dispose.mockReset();
   posted = [];
   loop = new DevelopLoop(new OffscreenCanvas(100, 100), (m) => { posted.push(m); });
   loop.handle({ type: 'upload', key: 1, img: { width: 4000, height: 3000, fullWidth: 4000, fullHeight: 3000, mode: 0, white: null, data: new Uint16Array() } });
@@ -99,6 +104,25 @@ afterEach(() => {
 });
 
 describe('exact detail preparation', () => {
+  it('presents cached finished pixels during motion, then prepares exact detail at rest', () => {
+    loop.handle({ type: 'state', state: { ...state, viewKey: 'zoom', view: {x:.2,y:.2,w:.3,h:.3} } });
+    vi.advanceTimersByTime(20); drain();
+    expect(engine.render).toHaveBeenCalledTimes(1);
+    expect(pan.save).toHaveBeenCalledTimes(1);
+    pan.draw.mockReturnValue(true);
+    const before = engine.passes;
+    loop.handle({ type: 'pointer', held: true, brush: false, dpr: 2 });
+    loop.handle({ type: 'state', state: { ...state, seq:2, viewKey:'pan', view:{x:.21,y:.2,w:.3,h:.3} } });
+    vi.advanceTimersByTime(20);
+    expect(pan.draw).toHaveBeenCalled();
+    expect(engine.render).toHaveBeenCalledTimes(1);
+    expect(engine.passes).toBe(before);
+    loop.handle({ type: 'pointer', held: false, brush: false, dpr: 2 });
+    vi.advanceTimersByTime(220); drain();
+    expect(engine.render).toHaveBeenCalledTimes(2);
+    expect(pan.save).toHaveBeenCalledTimes(2);
+  });
+
   it('waits for complete paired uploads, keeps early capture metadata and ignores released transfers', () => {
     loop.handle({ type: 'uploadStart', key: 2, img: { width: 1, height: 1, fullWidth: 1, fullHeight: 1, mode: 2, white: null }, samples: 4, denoisedSamples: 4 });
     loop.handle({ type: 'state', state: { ...state, source: 2 } });
@@ -132,6 +156,22 @@ describe('exact detail preparation', () => {
     vi.advanceTimersByTime(200); drain();
     expect(engine.render.mock.calls[engine.render.mock.calls.length - 1]?.[1]).toBe(requested);
     expect(posted.filter(m => m.type === 'sharpening').slice(-1)[0]?.pending).toBe(false);
+  });
+
+  it('prepares spatial film only after capture has finished, keeping the saved recipe intact', () => {
+    const requested = { ...recipe, filmVersion: 2 as const, captureSharpening: 50 };
+    loop.handle({ type: 'capture', key: 1, radius: .7, toCam: [], mask: new Uint8Array() });
+    loop.handle({ type: 'state', state: { ...state, sizeKnown: true, recipe: requested, saved: requested } });
+    vi.advanceTimersByTime(16); drain();
+    expect(engine.render).toHaveBeenCalledOnce();
+    expect(engine.render.mock.calls[0][2].deferFilm).toBe(true);
+    expect(engine.capturePasses).toBe(0);
+    vi.advanceTimersByTime(200); drain();
+    const final = engine.render.mock.calls[engine.render.mock.calls.length - 1];
+    expect(final[1]).toBe(requested);
+    expect(final[2].deferFilm).toBe(false);
+    expect(requested.captureSharpening).toBe(50);
+    expect(requested.filmVersion).toBe(2);
   });
 
   it('cancels sharpening of a provisional frame when the photo changes', () => {

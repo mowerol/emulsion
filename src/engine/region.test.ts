@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { FULL } from '../film/crop';
 import { TILE } from './capture';
-import { chooseRegion, chooseRegionWithin, lensReach, regionReach, stageReach, visibleSource, type PixelRect } from './region';
+import { chooseRegion, chooseRegionWithin, missingRects, lensReach, regionReach, stageReach, visibleSource, type PixelRect } from './region';
 
 const contains = (outer: PixelRect, inner: PixelRect) =>
   outer.x <= inner.x && outer.y <= inner.y && outer.x + outer.w >= inner.x + inner.w && outer.y + outer.h >= inner.y + inner.h;
@@ -129,4 +129,31 @@ describe('reach', () => {
     // 2% barrel at the corner of a 4000 × 3000 frame: 0.02 × 2500 px = 50 px.
     expect(lensReach({ knots: [0, 1], factors: [[1, 1, 1], [1.02, 1.02, 1.02]], vigKnots: [], vig: [] }, 4000, 3000)).toBe(52);
   });
+});
+
+
+describe('missingRects', () => {
+  it('covers exactly the newly exposed pixels, with no overlapping strips', () => {
+    const need = { x: 3, y: 4, w: 9, h: 7 };
+    for (const have of [undefined, { x: 0, y: 0, w: 20, h: 20 }, { x: 4, y: 5, w: 3, h: 2 },
+      { x: 0, y: 1, w: 8, h: 8 }, { x: 9, y: 8, w: 8, h: 9 }, { x: 20, y: 20, w: 2, h: 2 }]) {
+      const strips = missingRects(need, have);
+      for (let y = 0; y < 24; y++) for (let x = 0; x < 24; x++) {
+        const within = (r: PixelRect) => x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h;
+        expect(strips.filter(within).length).toBe(Number(within(need) && !(have && within(have))));
+      }
+    }
+  });
+});
+
+
+it('subtracts overlapping cached rectangles as a union', () => {
+  const need = { x: 0, y: 0, w: 10, h: 10 };
+  for (const coverage of [[{x:0,y:0,w:7,h:5},{x:4,y:2,w:6,h:8}], [{x:0,y:0,w:5,h:10},{x:5,y:0,w:5,h:10}]]) {
+    const missing = missingRects(need, coverage);
+    for(let y=0;y<10;y++) for(let x=0;x<10;x++) {
+      const within=(r:PixelRect)=>x>=r.x&&y>=r.y&&x<r.x+r.w&&y<r.y+r.h;
+      expect(missing.filter(within).length).toBe(Number(!coverage.some(within)));
+    }
+  }
 });

@@ -133,6 +133,8 @@ export function developUniforms(recipe: Recipe | null, ctx: RenderContext): Unif
     uLutOn: 0,
     uLutColor: 0,
     uFilmOn: 0,
+    uFilmSpatial: 0,
+    uFilmPrintReady: 0,
     uToneOn: 0,
     uTeqLegacy: 0,
     uToneControls: [0, 0, 0, 0],
@@ -256,7 +258,8 @@ export function developUniforms(recipe: Recipe | null, ctx: RenderContext): Unif
     uScHigh: sc.highlightTint,
     // A custom look's LUT at its share within the look, times the look's Amount.
     // A film stock renders the print itself, from the look's texture unit (stages/film.glsl).
-    ...(lut?.film ? filmUniforms(lut.film, recipe.lookAmount / 100) : lut ? {
+    ...(lut?.film ? { ...filmUniforms(lut.film, recipe.lookAmount / 100), uFilmSpatial: recipe.filmVersion === 2 ? 1 : 0,
+      uFilmKey: [lut.id, recipe.filmVersion ?? 1, recipe.filmEdges, recipe.filmSoftness] } : lut ? {
       uLutOn: 1, uLutId: lut.id, uLutAmount: (recipe.lookAmount / 100) * (profile?.lut?.amount ?? 1),
       // A custom look blends its LUT as it was saved; a LUT chosen directly, as the photo says.
       uLutColor: (profile ? profile.lut?.blend === 'color' : recipe.lookBlend === 'color') ? 1 : 0,

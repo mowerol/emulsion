@@ -34,6 +34,8 @@
 #define SHAPER_LO (-18.0)
 #define SHAPER_HI (6.0)
 
+static int faithful = 0; /* Version 2: darktable auto scan levels for positives. */
+
 typedef struct { sf_pack_t *pack; sf_profile_t *film, *print; sf_sim_t *sim; int scan_film; char paper[256]; } ctx_t;
 
 static void die(const char *m, const char *e) { fprintf(stderr, "%s%s%s\n", m, e ? ": " : "", e ? e : ""); exit(1); }
@@ -77,7 +79,7 @@ static ctx_t open_sim(const char *dir, const char *film, double push, int couple
   sp.inhibition_samelayer = sp.inhibition_interlayer = 1.0;
   sp.preflash_exposure = 0.0;
   sp.scan_film = c.scan_film;
-  sp.scan_black_correction = sp.scan_white_correction = false;
+  sp.scan_black_correction = sp.scan_white_correction = faithful && c.scan_film;
   sp.scan_black_level = 0.01;
   sp.scan_white_level = 0.98;
   sp.adaptation_bandwidth = true;
@@ -202,7 +204,8 @@ static void finish(const ctx_t *c, const float *x, const float *corr, float *out
 static int cmd_render(const char *dir, const char *film, const char *in, int w, int h, const char *outp, int argc, char **argv)
 {
   double push = 0, pixel_um = 36000.0 / (w > h ? w : h);
-  int couplers = 1, spread = 1, scatter = 0;
+  int couplers = 1, spread = 1, scatter = 0, scanner = 0;
+  double halation = 0, glow = 0; int family = 0, origin_x = 0, origin_y = 0;
   for(int i = 0; i < argc; i++)
   {
     if(!strcmp(argv[i], "--pixel-um") && i + 1 < argc) pixel_um = atof(argv[++i]);
@@ -210,6 +213,12 @@ static int cmd_render(const char *dir, const char *film, const char *in, int w, 
     else if(!strcmp(argv[i], "--no-couplers")) couplers = 0;
     else if(!strcmp(argv[i], "--no-spread")) spread = 0;
     else if(!strcmp(argv[i], "--scatter")) scatter = 1;
+    else if(!strcmp(argv[i], "--scanner")) scanner = 1;
+    else if(!strcmp(argv[i], "--halation") && i + 1 < argc) halation = atof(argv[++i]);
+    else if(!strcmp(argv[i], "--glow") && i + 1 < argc) glow = atof(argv[++i]);
+    else if(!strcmp(argv[i], "--origin-x") && i + 1 < argc) origin_x = atoi(argv[++i]);
+    else if(!strcmp(argv[i], "--origin-y") && i + 1 < argc) origin_y = atoi(argv[++i]);
+    else if(!strcmp(argv[i], "--family") && i + 1 < argc) family = atoi(argv[++i]);
     else die("unknown option", argv[i]);
   }
   ctx_t c = open_sim(dir, film, push, couplers);
@@ -218,12 +227,16 @@ static int cmd_render(const char *dir, const char *film, const char *in, int w, 
   float *plane = malloc(npix * 3 * sizeof(float)), *buf_a = malloc(npix * 3 * sizeof(float)),
         *buf_b = malloc(npix * 3 * sizeof(float)), *scratch = malloc(npix * 3 * sizeof(float)), *out = malloc(npix * 3 * sizeof(float));
   sf_sim_expose(c.sim, rgb, plane, npix, 3, 3);
-  if(scatter)
+  if(glow > 0)
+    sf_diffusion_filter(plane, w, h, origin_x, origin_y, pixel_um, family, glow, 1.0f, 0.0f, buf_a, buf_b);
+  if(scatter || halation > 0)
   {
     double core[3], tail[3], tw[3];
     sf_sim_scatter_params(c.sim, core, tail, tw);
-    const double zero[3] = { 0, 0, 0 };
-    sf_halation(plane, w, h, 0, 0, pixel_um, core, tail, tw, 1.0f, 1.0f, 0.0f, 1.0f, zero, 65.0, buf_a, buf_b, scratch);
+    double strength[3], sigma;
+    sf_sim_halation_params(c.sim, strength, &sigma);
+    for(int k = 0; k < 3; k++) { core[k] = fmin(core[k], 2.2); tail[k] = fmin(tail[k], 9.7); }
+    sf_halation(plane, w, h, origin_x, origin_y, pixel_um, core, tail, tw, scatter ? 1.0f : 0.0f, 1.0f, (float)halation, 1.0f, strength, fmin(sigma, 65.0), buf_a, buf_b, scratch);
   }
   sf_sim_lograw(c.sim, plane, npix, 3);
   float *corr = buf_a;
@@ -243,21 +256,22 @@ static int cmd_render(const char *dir, const char *film, const char *in, int w, 
         const float tail_px = (float)ctail_um / fmaxf((float)pixel_um, 1e-3f);
         float *const mix = buf_b;
         const float wbase = 1.0f - (float)ctail_w;
-        sf_blur_plane3_wide_accum(corr, mix, w, h, 0, 0, csigma, NULL, 0, scratch);
+        sf_blur_plane3_wide_accum(corr, mix, w, h, origin_x, origin_y, csigma, NULL, 0, scratch);
         for(size_t i = 0; i < npix * 3; i++) mix[i] = wbase * mix[i];
         for(int g3 = 0; g3 < 3; g3++)
         {
           const float ts = rat[g3] * tail_px;
           const float wk = (float)ctail_w * amp[g3];
-          sf_blur_plane3_wide_accum(corr, mix, w, h, 0, 0, ts, (const float[3]){ wk, wk, wk }, 0, scratch);
+          sf_blur_plane3_wide_accum(corr, mix, w, h, origin_x, origin_y, ts, (const float[3]){ wk, wk, wk }, 0, scratch);
         }
         corr = mix;
       }
       else if(csigma > 0.1f)
-        sf_blur_plane3_wide(corr, w, h, 0, 0, csigma, buf_b);
+        sf_blur_plane3_wide(corr, w, h, origin_x, origin_y, csigma, buf_b);
     }
   }
   finish(&c, plane, couplers ? corr : NULL, out, npix);
+  if(scanner) sf_unsharp_mask3(out, w, h, 0.7f, 0.7f, buf_b);
   if(!write_f32(outp, out, npix * 3)) die("write", outp);
   printf("%s: %dx%d, %.3f um/px, couplers %d spread %d scatter %d\n", outp, w, h, pixel_um, couplers, couplers && spread, scatter);
   return 0;
@@ -331,6 +345,7 @@ static int cmd_bake(const char *dir, const char *film, const char *prefix)
   FILE *f = open_memstream(&json, &jl);
   fprintf(f, "{\"film\":\"%s\",\"print\":\"%s\",\"push\":0,\"pack\":\"%s\",\"packHash\":\"%08x\",\"lutHash\":\"%08x\",\"darktable\":\"c247126f9a7a2c3cdfc0f675a7698c24710438ca\",",
           film, c.paper, sf_pack_version(c.pack), sf_pack_hash(c.pack), sf_pack_lut_hash(c.pack));
+  if(faithful) fprintf(f, "\"renderingVersion\":2,\"scanCorrection\":%s,", c.scan_film ? "true" : "false");
   fprintf(f, "\"n\":%d,\"shaper\":[%g,%g],\"densityB\":{\"lo\":[%.9g,%.9g,%.9g],\"hi\":[%.9g,%.9g,%.9g]},", N, SHAPER_LO, SHAPER_HI, d.lo[0], d.lo[1], d.lo[2], d.hi[0], d.hi[1], d.hi[2]);
   fprintf(f, "\"couplers\":{\"active\":%d,\"positive\":%d,\"M\":[", g->couplers_active, g->film_positive);
   for(int i = 0; i < 9; i++) fprintf(f, "%s%.9g", i ? "," : "", g->couplers_M[i]);
@@ -438,6 +453,10 @@ static int cmd_fixture(const char *dir, const char *film, const char *outp, doub
 
 int main(int argc, char **argv)
 {
+  if(argc > 1 && (!strcmp(argv[1], "render-v2") || !strcmp(argv[1], "bake-v2"))) {
+    faithful = 1;
+    argv[1] = !strcmp(argv[1], "render-v2") ? "render" : "bake";
+  }
   if(argc >= 5 && !strcmp(argv[1], "fixture")) return cmd_fixture(argv[2], argv[3], argv[4], argc > 5 ? atof(argv[5]) : 0.0);
   if(argc >= 5 && !strcmp(argv[1], "bake")) return cmd_bake(argv[2], argv[3], argv[4]);
   if(argc >= 8 && !strcmp(argv[1], "render")) return cmd_render(argv[2], argv[3], argv[4], atoi(argv[5]), atoi(argv[6]), argv[7], argc - 8, argv + 8);

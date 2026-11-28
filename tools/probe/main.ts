@@ -494,7 +494,8 @@ async function probeFilm(eng: Engine) {
     return { worst8bit: worst, at, skipped, errors };
   };
   out.engineNeutral = compare(eng.readPixels(src, plain, w, h, 1), c => toneProfileRgb(c, 0, 0) as Vec3);
-  const filmRecipe = { ...withLook(plain, 'film', 'gold200') };
+  // Legacy per-pixel coverage; version 2's complete spatial pipeline is film-parity.
+  const filmRecipe = { ...withLook(plain, 'film', 'gold200'), filmVersion: undefined };
   await eng.prepare(filmRecipe);
   out.engineFilm = compare(eng.readPixels(src, filmRecipe, w, h, 1), c => filmPrint(film, c));
   // Diagnosis: the film recipe at Amount 0 against the neutral render, pixel for pixel.
@@ -561,7 +562,7 @@ async function probeFilmDev(eng: Engine) {
   eng.readPixels(src, { ...plain, filmEdges: 100 }, 64, 40, 1);
   out.edgesAnyLook = compare(readPass(), mul(filmEdgesGain(img, W, H, pixelUm, ref, 1, false)));
   // Edges on a film stock (its own couplers, solved for its per-pixel couplers).
-  const stock = { ...withLook(plain, 'film', 'gold200'), filmEdges: 100, filmSoftness: 0 };
+  const stock = { ...withLook(plain, 'film', 'gold200'), filmVersion: undefined, filmEdges: 100, filmSoftness: 0 };
   await eng.prepare(stock);
   eng.readPixels(src, stock, 64, 40, 1);
   out.edgesStock = compare(readPass(), mul(filmEdgesGain(img, W, H, pixelUm, gold, 1, true)));

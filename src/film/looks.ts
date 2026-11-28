@@ -198,8 +198,12 @@ export function stockForPack(pack: PackId, current: StockId): StockId {
 }
 
 /** A recipe's optional creative layer; the base camera profile remains independent. */
-export const recipeLookFile = (recipe: import('./recipe').Recipe | null): string | null =>
-  recipe?.lookEnabled ? (recipe.lookSnapshot ? snapshotLutFile(recipe) : lookFile(recipe.pack, recipe.stock, recipe.push)) : null;
+export const recipeLookFile = (recipe: import('./recipe').Recipe | null): string | null => {
+  const file = recipe?.lookEnabled ? (recipe.lookSnapshot ? snapshotLutFile(recipe) : lookFile(recipe.pack, recipe.stock, recipe.push)) : null;
+  // Version 2 adds automatic slide scan levels and denser cinema tables where parity requires them.
+  return recipe?.filmVersion === 2 && file && FILM_V2_TABLES.has(file) ? file.replace('film/', 'film/v2/') : file;
+};
+const FILM_V2_TABLES = new Set(['fujifilm_provia_100f', 'fujifilm_velvia_100', 'kodak_ektachrome_100', 'kodak_kodachrome_64', 'kodak_trix', 'kodak_vision3_200t', 'kodak_vision3_500t'].map(n => `film/${n}.film`));
 
 /** The film whose couplers and scatter Film edges and Film softness use under a look that is not a film stock. */
 export const FILM_REFERENCE = 'film/kodak_portra_400.film';
@@ -369,7 +373,7 @@ export function withLook(recipe: Recipe, pack: PackId, stock: StockId): Recipe {
   if (!settings) return recipe;
   // A Fuji recipe also sets the photo's Grain, Clarity and Sharpness sliders (film/fujirecipe.ts `fujiSliders`).
   // A film stock develops with its couplers' spread and its scatter, as darktable's spektrafilm does by default.
-  const sliders = settings.lut?.kind === 'fuji' ? fujiSliders(settings.lut.recipe) : pack === 'film' ? { filmEdges: 100, filmSoftness: 100 } : {};
+  const sliders = settings.lut?.kind === 'fuji' ? fujiSliders(settings.lut.recipe) : pack === 'film' ? { filmEdges: 100, filmSoftness: 100, filmVersion: 2 as const } : {};
   return { ...recipe, ...sliders, pack, stock, lookEnabled: true, lookAmount: 100, scannerFromLook: true,
     lookSnapshot: { id: stock, name: lookName(pack, stock), kind: 'look', revision: PACK[pack].looks[stock]?.revision ?? 1, settings: structuredClone(settings) } };
 }

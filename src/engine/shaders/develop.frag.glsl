@@ -163,7 +163,7 @@ void main() {
     outColor = ceAnalyse(x);
     return;
   }
-  if (uTap > 13.5) {
+  if (uTap > 13.5 && uTap < 14.5) {
     // Live colour stand-in: the effect's change, not the preview's finished pixels.
     outColor = vec4(stageColorEqual(x, ruv) - x, 1.0);
     return;
@@ -179,7 +179,8 @@ void main() {
   x = stageClarityLog(x, ruv);
   // The neutral curve renders the print, then the optional look applies to it; a film stock
   // renders the print itself from scene light instead (stages/film.glsl).
-  vec3 e = uFilmOn > 0.5 ? stageFilmPrint(x) : stageToneProfile(x);
+  if (uTap > 14.5) { outColor = vec4(x, 1.0); return; }
+  vec3 e = uFilmOn > 0.5 ? stageFilmPrint(x, ruv) : stageToneProfile(x);
   if (uLutOn > 0.5) e = stageLookPrint(e);
   if (uTap > 0.5 && uTap < 1.5) {
     outColor = vec4(clarityLightness(e), 0.0, 0.0, 1.0);

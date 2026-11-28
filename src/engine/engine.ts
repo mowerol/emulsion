@@ -37,6 +37,8 @@ import { maskActive } from '../film/masks';
 import { textureData } from './lut3d';
 import { filmTextureData } from './film';
 import { FilmDevGpu } from './filmdevgpu';
+import { FilmRenderGpu } from './filmrendergpu';
+import { filmRenderSettings, filmRenderReach } from './filmrender';
 import { pixelUmFor } from './scatter';
 import { type LoadedLut, loadLut, lutFor, lutPending } from './lutstore';
 import { FILM_REFERENCE, filmReferenceNeeded, recipeLookFile } from '../film/looks';
@@ -60,7 +62,7 @@ import { profileSettingsFor } from '../film/looks';
 import type { Xy } from './whitebalance';
 import { SHADERS, SHADER_FILES } from './shaders';
 import { warmRecipe, type WarmStage } from './warm';
-import { chooseRegionWithin, REGION_SHARE, regionReach, regionWorthIt, stageReach, visibleSource, type PixelRect, type StageReach } from './region';
+import { chooseRegionWithin, missingRects, REGION_SHARE, regionReach, regionWorthIt, stageReach, visibleSource, type PixelRect, type StageReach } from './region';
 import { displayDensity, workingScale } from './viewscale';
 import { FILM_TILE, TYPICAL_FILM, bakeParams, filmAmounts, filmGrainGain, filmGrainParams, filmMargin, filmViewEnergy } from './filmgrain';
 import { FilmGrainGpu, type FilmView } from './filmgraingpu';
@@ -234,7 +236,7 @@ const MASK_UNIFORMS = uniformsOf('stages/masks.glsl').filter((n) => n !== 'uMask
 // Haze removal's texture follows its instances (dehazeMap sets uDehazeKey), so that joins the keys.
 const BEFORE_MASKS = ['stages/input.glsl', 'stages/dehaze.glsl', 'stages/exposure.glsl'].flatMap(uniformsOf).concat('uSharp', 'uStore', 'uDehazeKey', ...MASK_UNIFORMS);
 const OPTICS_INPUT = ['stages/input.glsl', 'stages/dehaze.glsl', 'stages/exposure.glsl', 'stages/toneequalizer.glsl'].flatMap(uniformsOf).concat('uSharp', 'uStore', 'uDehazeKey', ...MASK_UNIFORMS);
-const PHOTO_OPTICS = ['uHalModel', 'uGlowModel', 'uHalStrength', 'uGlowFraction', 'uGlowFilter', 'uHalSize', 'uGlowSize', 'uHal', 'uGlow'];
+const PHOTO_OPTICS = ['uFilmSpatial', 'uHalModel', 'uGlowModel', 'uHalStrength', 'uGlowFraction', 'uGlowFilter', 'uHalSize', 'uGlowSize', 'uHal', 'uGlow'];
 const OPTICS_STAGE = [...PHOTO_OPTICS, 'uMaskGlow'];
 const BEFORE_TEXTURE = [...OPTICS_INPUT, ...OPTICS_STAGE];
 const TEXTURE_STAGE = uniformsOf('stages/texture.glsl').concat('uTextureMix');
@@ -243,7 +245,7 @@ const TEXTURE_STAGE = uniformsOf('stages/texture.glsl').concat('uTextureMix');
 const BEFORE_TEXTURE_LOG = ['stages/input.glsl', 'stages/dehaze.glsl'].flatMap(uniformsOf).concat('uSharp', 'uStore', 'uDehazeKey');
 const TEXTURE_INPUT = TEXTURE_STAGE.filter(k => k !== 'uTextureMix');
 const COLOR_STAGE = uniformsOf('stages/colorequal.glsl');
-const BEFORE_CLARITY = ['stages/colorbalance.glsl', 'stages/lens.glsl', 'stages/tone.glsl', 'stages/blacks.glsl', 'stages/lut.glsl'].flatMap(uniformsOf).concat('uHalCol', 'uLutId', ...OPTICS_STAGE);
+const BEFORE_CLARITY = ['stages/colorbalance.glsl', 'stages/lens.glsl', 'stages/tone.glsl', 'stages/blacks.glsl', 'stages/lut.glsl'].flatMap(uniformsOf).concat('uFilmKey', 'uFilmAmount', 'uHalCol', 'uLutId', ...OPTICS_STAGE);
 // uClarityScale only rescales a finished map, so it is never part of one's key.
 const CLARITY_STAGE = uniformsOf('stages/clarity.glsl').filter((n) => n !== 'uClarityScale').concat('uLl');
 const pick = (u: Uniforms, names: string[]) => JSON.stringify(names.map((n) => u[n] ?? null));
@@ -320,6 +322,9 @@ type ColorCache = Pick<Lane, 'ce' | 'ceScene' | 'ceMade' | 'ceLookMade'>;
  * whole-photo products of a region render) and the region shown at full resolution (docs/plans/
  * roi.md) never evict each other's caches.
  */
+type FilmPanContext = { input: WebGLTexture; preview: WebGLTexture | null; capture?: Source['capture']; key: string; x: number; y: number };
+type FilmPrintMap = { input: WebGLTexture; key: string; liveKey: string; core: PixelRect; coverage: PixelRect[]; pan?: FilmPanContext; out: Target; held?: Target };
+
 class Lane {
   adaptiveTone: AdaptiveToneGpu | null = null;
   textureBoundaries = new Map<number, { target: Target; source: Source }>();
@@ -380,6 +385,9 @@ class Lane {
   lensMade: { input: WebGLTexture; key: string; out: Target } | null = null;
   /** Film softness and Film edges on the light (filmDeveloped): made from `input` for `key`; `live` leaves out exposure and white balance. */
   filmDevMade: { input: WebGLTexture; key: string; live: string; out: Target } | null = null;
+  filmPrintMade: FilmPrintMap | null = null;
+  /** A second source size for fitted/histogram and zoom-preview rendering. */
+  filmPrintOther: FilmPrintMap | null = null;
   /** The retouched source: made from `input` at 1/k for `spots`; `src` is the source it stands for. */
   /** `list`: the spots it holds, in order, so a spot added after them runs on `out` alone. */
   retouchMade: { input: WebGLTexture; spots: string; list: RetouchSpot[]; removeKey: string; k: number; out: Target; src: Source } | null = null;
@@ -678,6 +686,9 @@ export class Engine {
     this.fenceWork();
   }
 
+  /** Include a presentation-only draw/copy in the same GPU backpressure as a developed frame. */
+  fencePresentation() { this.fenceWork(); }
+
   private fenceWork() {
     const g = this.gpu;
     if (this.fence) g.gl.deleteSync(this.fence);
@@ -776,12 +787,19 @@ export class Engine {
 
   release(src: Source | null | undefined) {
     if (!src) return;
+    if (this.filmRegionCarry?.pan && [this.filmRegionCarry.pan.input, this.filmRegionCarry.pan.preview].includes(src.tex)) this.dropFilmRegionCarry();
     if (this.captureOwner?.tex === src.tex) this.clearCaptureCache();
     if (this.viewMade?.input === src.tex) this.freeViewSource();
     if (this.fitMade?.origin === src.tex || this.fitMade?.input === src.tex) this.freeFitSource();
     this.gpu.gl.deleteTexture(src.tex);
     if (src.denoised) this.gpu.gl.deleteTexture(src.denoised);
     this.eachLane(() => {
+      for (const slot of ['filmPrintMade', 'filmPrintOther'] as const) {
+        const fp = this.L[slot];
+        if (fp && [src.tex, src.denoised, this.L.noiseMade?.out.tex, this.L.profMade?.out.tex, this.L.lensMade?.out.tex, this.L.retouchMade?.out.tex].includes(fp.input)) {
+          this.gpu.free(fp.out); if (fp.held) this.gpu.free(fp.held); this.L[slot] = null;
+        }
+      }
       const prof = this.L.profMade;
       if (prof && (prof.input === src.tex || prof.input === src.denoised || prof.input === this.L.noiseMade?.out.tex && this.L.noiseMade.input === src.tex)) { this.gpu.free(prof.out); this.L.profMade = null; }
       if (this.L.noiseMade?.input === src.tex) { this.gpu.free(this.L.noiseMade.out); this.L.noiseMade = null; }
@@ -825,6 +843,11 @@ export class Engine {
     if (L.profMade) g.free(L.profMade.out);
     if (L.lensMade) g.free(L.lensMade.out);
     if (L.filmDevMade) g.free(L.filmDevMade.out);
+    for (const slot of ['filmPrintMade', 'filmPrintOther'] as const) {
+      const fp = L[slot];
+      if (fp) { g.free(fp.out); if (fp.held) g.free(fp.held); }
+      L[slot] = null;
+    }
     if (L.retouchMade) g.free(L.retouchMade.out);
     if (L.csOut) g.free(L.csOut);
     this.freeEq();
@@ -1312,6 +1335,7 @@ export class Engine {
 
   /** Release the active photo's retained result and any region copied from it. */
   clearCaptureCache() {
+    this.dropFilmRegionCarry();
     const c = this.fullCapture;
     if (c.csOut) {
       if (this.regionMade?.input === c.csOut.tex) this.freeRegion();
@@ -1399,7 +1423,7 @@ export class Engine {
    * develop the whole source: when a stage this recipe uses cannot work on a region yet, or the
    * region would hold most of the source anyway.
    */
-  private regionPlan(src: Source, recipe: Recipe | null, opts: { target: Target | 'screen'; width?: number; height?: number; shown?: [number, number]; view?: View; frame?: Rect & { angle: number; orient?: Orientation }; split?: number; pick?: number; compare?: boolean; live?: boolean; whole?: Source }): RegionPlan | null {
+  private regionPlan(src: Source, recipe: Recipe | null, opts: { target: Target | 'screen'; width?: number; height?: number; shown?: [number, number]; view?: View; frame?: Rect & { angle: number; orient?: Orientation }; split?: number; pick?: number; compare?: boolean; live?: boolean; deferFilm?: boolean; whole?: Source }): RegionPlan | null {
     const g = this.gpu;
     if (!recipe || !g.hdr || (opts.split !== undefined && opts.split >= 0) || opts.pick !== undefined) return null;
     // Wavelet retouch and its scale viewer still require the whole source.
@@ -1409,13 +1433,14 @@ export class Engine {
     const visible = visibleSource(view, frame, recipe.transform, src.w, src.h, src.fullW, src.fullH);
     const scale = pxScale(src);
     const compare = !!opts.compare;
-    const iterations = !compare && src.capture && g.float32 ? iterationsFor(recipe.captureSharpening) : 0;
+    const captured = !compare && this.captureReady(src, recipe);
+    const iterations = !compare && !captured && src.capture && g.float32 ? iterationsFor(recipe.captureSharpening) : 0;
     const lens = src.mode === InputMode.SceneLinear && src.lens?.correction ? lensSpline(src.lens.correction, src.w, src.h, recipe.lens ?? null) : null;
     const usm = usmParams(recipe.sharpen ?? 0, recipe.sharpenRadius ?? 0.5, recipe.sharpenMasking ?? 0);
     const dehazeCount = Number(recipe.dehaze !== 0) + recipe.masks.filter(m => maskActive(m) && m.dehaze !== 0).length;
     const profiled = compare ? null : this.profiledJob(src, recipe);
     const setup = {
-      denoise: profiled?.setup.scales ?? 0,
+      denoise: captured ? 0 : profiled?.setup.scales ?? 0,
       capture: iterations > 0 ? { sigma: src.capture!.radius * scale, iterations } : undefined,
       lens: lens ? { spline: lens, W: src.w, H: src.h } : null,
       dehaze: !compare && dehazeCount > 0 ? scale : null,
@@ -1426,6 +1451,8 @@ export class Engine {
       colorCount: Number(!!recipe.color) + Number(!!lookColorFor(recipe)),
       usmSigma: !compare && usm.amount > 0 ? usm.radius * scale : null,
       scannerSharpen: true,
+      film: !compare && !opts.deferFilm && recipe.filmVersion === 2 && lookLut(recipe)?.film
+        ? filmRenderReach(lookLut(recipe)!.film!, filmRenderSettings(recipe, pixelUmFor(Math.max(src.w, src.h)), scale)) : 0,
       clarity: !compare && (recipe.clarity !== 0 || recipe.masks.some(m => maskActive(m) && m.clarity !== 0)),
       clarityCount: Number(recipe.clarity !== 0) + recipe.masks.filter(m => maskActive(m) && m.clarity !== 0).length,
       texture: !compare && (recipe.texture !== 0 || recipe.masks.some(m => maskActive(m) && m.texture !== 0)),
@@ -1453,7 +1480,7 @@ export class Engine {
     // Map work is bounded at display density; the sharp source can cover most of the photo.
     const admitted = regionWorthIt(rect, src.w, src.h);
     const area = src.w * src.h, r2 = (n: number) => Math.round(n * 100) / 100;
-    this.regionStat = { admitted, reach, margin, visibleShare: r2(visible.w * visible.h / area), share: r2(rect.w * rect.h / area), kept: !!prev, stages: { ...stages } as unknown as Record<string, number> };
+    this.regionStat = { admitted, reach, margin, visibleShare: r2(visible.w * visible.h / area), share: r2(rect.w * rect.h / area), kept: rect === prev, stages: { ...stages } as unknown as Record<string, number> };
     return admitted ? { rect, visible, reach, stages } : null;
   }
 
@@ -1534,6 +1561,10 @@ export class Engine {
     const made = this.fitMade;
     if (!made) return;
     this.fitMade = null;
+    for (const slot of ['filmPrintMade', 'filmPrintOther'] as const) {
+      const fp = this.whole[slot];
+      if (fp?.input === made.source.tex) { this.gpu.free(fp.out); if (fp.held) this.gpu.free(fp.held); this.whole[slot] = null; }
+    }
     this.gpu.free(made.target);
   }
 
@@ -1597,7 +1628,7 @@ export class Engine {
     // and profile stay made over the whole region.
     if (!clipsCover(this.regionClip, plan)) {
       this.regionClip = regionClips(plan, Math.round(0.05 * Math.max(visible.w, visible.h)));
-      this.invalidateRegionMaps();
+      this.invalidateRegionMaps(true);
     }
     // Live: remake maps over the view only. Exact after live: remake them all with their reach.
     if (!opts.live && this.regionLive) this.invalidateRegionMaps();
@@ -1635,8 +1666,9 @@ export class Engine {
   }
 
   /** The region lane's per-edit maps no longer cover what they must (the clip moved): remake them. */
-  private invalidateRegionMaps() {
+  private invalidateRegionMaps(keepFilm = false) {
     const L = this.region;
+    if (!keepFilm && L.filmPrintMade) L.filmPrintMade.key = '';
     this.regionBuilt.clear();
     this.regionLive = false;
     this.regionClarityScaled = false;
@@ -1649,7 +1681,7 @@ export class Engine {
   private *regionSteps(src: Source, rect: PixelRect): Generator<void, Source> {
     const made = this.regionMade;
     if (made?.input === src.tex && made.rect === rect) return made.source;
-    this.freeRegion();
+    this.freeRegion(true);
     const g = this.gpu, gl = g.gl, targets: Target[] = [];
     let complete = false;
     const copy = function* (this: Engine, tex: WebGLTexture, single: boolean, mips: boolean): Generator<void, Target> {
@@ -1679,10 +1711,23 @@ export class Engine {
   }
 
 
+  /** Release the completed film map retained across a source-region replacement. */
+  private dropFilmRegionCarry() {
+    const carry = this.filmRegionCarry;
+    if (carry) { this.gpu.free(carry.out); if (carry.held) this.gpu.free(carry.held); }
+    this.filmRegionCarry = null;
+  }
 
-  /** Drop the region copy and everything the region lane made from it. */
-  private freeRegion() {
+  /** Drop the region copy and its lane, optionally carrying its completed film pixels. */
+  private freeRegion(keepFilm = false) {
+    if (!keepFilm) this.dropFilmRegionCarry();
     if (!this.regionMade) return;
+    const film = this.region.filmPrintMade;
+    if (keepFilm && film?.pan) {
+      this.dropFilmRegionCarry();
+      this.filmRegionCarry = film;
+      this.region.filmPrintMade = null;
+    }
     this.freeViewSource();
     const was = this.L;
     this.L = this.region;
@@ -1746,6 +1791,7 @@ export class Engine {
 
   /** Free the intermediate buffers for one source size (after a large export). */
   dropBuffers(w: number, h: number) {
+    if (this.filmRegionCarry?.out.w === w && this.filmRegionCarry.out.h === h) this.dropFilmRegionCarry();
     if (this.captureOwner?.w === w && this.captureOwner.h === h) this.clearCaptureCache();
     if (this.fitMade && this.fitMade.target.w === w && this.fitMade.target.h === h) this.freeFitSource();
     this.eachLane(() => this.dropLaneBuffers(w, h));
@@ -1770,6 +1816,10 @@ export class Engine {
     }
     if (this.L.dh?.w === w && this.L.dh.h === h) this.freeDehaze();
     if (this.L.lensMade?.out.w === w && this.L.lensMade.out.h === h) { this.gpu.free(this.L.lensMade.out); this.L.lensMade = null; }
+    for (const slot of ['filmPrintMade', 'filmPrintOther'] as const) {
+      const fp = this.L[slot];
+      if (fp?.out.w === w && fp.out.h === h) { this.gpu.free(fp.out); if (fp.held) this.gpu.free(fp.held); this.L[slot] = null; }
+    }
     if (this.L.filmDevMade?.out.w === w && this.L.filmDevMade.out.h === h) { this.gpu.free(this.L.filmDevMade.out); this.L.filmDevMade = null; }
     if (this.L.retouchMade?.out.w === w && this.L.retouchMade.out.h === h) { this.gpu.free(this.L.retouchMade.out); this.L.retouchMade = null; }
     if (this.L.csOut && this.L.csOut.w === w && this.L.csOut.h === h) {
@@ -2614,11 +2664,11 @@ export class Engine {
   }
 
   /** A look LUT as a 3D texture (Gpu.lutTexture makes it on the scratch unit), kept by id. */
-  private lutTexture(lut: LoadedLut): WebGLTexture {
-    return this.lutTex.get(String(lut.id), () => {
+  private lutTexture(lut: LoadedLut, precise = false): WebGLTexture {
+    return this.lutTex.get(`${lut.id}:${precise}`, () => {
       if (!lut.film) return this.gpu.lutTexture(textureData(lut), lut.level, lut.eightBit);
       const t = filmTextureData(lut.film);
-      return this.gpu.lutTexture(t.data, t.size, false, t.depth);
+      return this.gpu.lutTexture(t.data, t.size, false, t.depth, precise);
     });
   }
 
@@ -2637,6 +2687,8 @@ export class Engine {
   }
 
   private filmDevGpu: FilmDevGpu | null = null;
+  private spectralRenderer: FilmRenderGpu | null = null;
+  private filmRegionCarry: NonNullable<Lane['filmPrintMade']> | null = null;
 
   private dropFilmDev() {
     if (this.L.filmDevMade) { this.gpu.free(this.L.filmDevMade.out); this.L.filmDevMade = null; }
@@ -2657,6 +2709,7 @@ export class Engine {
     const filmLut = look?.film ? look : lutFor(FILM_REFERENCE);
     if (!filmLut?.film) return src;
     const stock = !!look?.film;
+    if (stock && recipe.filmVersion === 2 && this.gpu.float32) { this.dropFilmDev(); return src; }
     const u = developUniforms(recipe, { width: 1, height: 1, seed: 0, inputMode: src.mode, store: 1, white: src.white, cameraToWorking: src.camera?.cameraToWorking ?? null, camera: src.camera, look });
     const wb = u.uWbMat as number[], gain = 2 ** (u.uExposure as number);
     const liveKey = JSON.stringify([softness, softnessScale, edges, filmLut.id, stock]);
@@ -3150,6 +3203,8 @@ export class Engine {
        * `live` remakes every map exactly, and `inexact` says until then that one is owed.
        */
       live?: boolean;
+      /** Internal: provisional pixels before capture; defer spatial film until its input is final. */
+      deferFilm?: boolean;
       /** Internal: the canvas size a draft stands in for, which the choices above are made for. */
       shown?: [number, number];
       /** Internal: shrink the whole source to this first (fitSource), whatever the target. */
@@ -3403,6 +3458,15 @@ export class Engine {
     const u = developUniforms(recipe, {
       width: turned ? fullH : fullW, height: turned ? fullW : fullH, seed: opts.seed, inputMode: src.mode, store: this.store, compare: opts.compare, white: src.white, cameraToWorking: src.camera?.cameraToWorking ?? null, camera: src.camera, look, maskShow: opts.maskShow,
     });
+    const spatialFilm = !opts.deferFilm && recipe?.filmVersion === 2 && look?.film && g.hdr && g.float32 ? look : null;
+    u.uFilmSpatial = spatialFilm ? 1 : 0;
+    if (!spatialFilm && !opts.compare && !opts.deferFilm) {
+      this.dropFilmRegionCarry();
+      for (const slot of ['filmPrintMade', 'filmPrintOther'] as const) {
+        const fp = this.L[slot];
+        if (fp) { g.free(fp.out); if (fp.held) g.free(fp.held); this.L[slot] = null; }
+      }
+    }
     u.uTextureLog = (this.detailOrder ?? Engine.detailOrder) === 'log' ? 1 : 0;
     if (opts.dither !== undefined) u.uDither = opts.dither;
     const geo = geometryMatrix({ ...FULL, ...frame }, src.fullW, src.fullH, recipe?.transform);
@@ -3426,7 +3490,7 @@ export class Engine {
     // Haze removal needs 32-bit targets that filter.
     const maskTex = this.inject?.mask ?? this.L.stack.texture;
     // Made before any binding: creating a texture can disturb one (see Gpu.scratch).
-    const lutTex = look ? this.lutTexture(look) : null;
+    const lutTex = look ? this.lutTexture(look, !!spatialFilm) : null;
     // Haze removal needs 32-bit targets that filter.
     const photoDehaze = u.uDehazeOn === 1 && g.hdr && g.float32 && !picking;
     if (dehazeJobs.length) {
@@ -3648,8 +3712,8 @@ export class Engine {
       const optics = ch.optics ??= new OpticsGpu(g, ow, oh);
       const key = `${this.L.stack.generation}|${pick(u, OPTICS_INPUT)}|${teqLocal}`;
       const maps = optics.render(src.tex, key, {
-        halation: (u.uHalModel as number) >= 2 && recipe.halation > 0,
-        glow: u.uGlowModel === 2 && recipe.glow > 0,
+        halation: !spatialFilm && (u.uHalModel as number) >= 2 && recipe.halation > 0,
+        glow: !spatialFilm && u.uGlowModel === 2 && recipe.glow > 0,
         halationSize: recipe.halationSize, glowSize: recipe.glowSize, glowAmount: recipe.glow, glowFilter: (recipe.glowFilter ?? 'black-pro-mist'),
       }, target => {
         g.bind(0, src.tex); g.bind(1, sharp); g.bind(4, teq); g.bind(DEHAZE_UNIT, dehaze);
@@ -3675,6 +3739,7 @@ export class Engine {
       if (!passes.clarity && !passes.texture && !maskClarity.length && !maskTexture.length && !colorDraft && !(opts.live && passes.usm)) return;
     }
 
+    let filmPrintMap: WebGLTexture | null = null;
     let usm: WebGLTexture = g.blackTexture;
     let ceTex: WebGLTexture = g.blackTexture;
     let ceBlue: WebGLTexture = g.blackTexture;
@@ -3682,7 +3747,7 @@ export class Engine {
     const bindDevelop = (clarity: WebGLTexture) => {
       g.bind(0, src.tex);
       g.bind(1, sharp);
-      g.bind(2, hal);
+      g.bind(2, filmPrintMap ?? hal);
       g.bind(3, glow);
       g.bindArray(MASK_GLOW_UNIT, maskGlow);
       g.bind(4, teq);
@@ -3878,6 +3943,100 @@ export class Engine {
       displayColor = L.ceDisplayDelta.tex;
     }
     let clarity: WebGLTexture = g.blackTexture;
+    const prepareFilm = function* (this: Engine): Generator<void> {
+      if (!spatialFilm?.film || !recipe || !lutTex) return;
+      const settings = filmRenderSettings(recipe, pixelUmFor(Math.max(...wholeSize(src))), pxScale(src),
+        [Math.round(roi.x * wholeSize(src)[0]), Math.round(roi.y * wholeSize(src)[1])]);
+      // Capture/lens require a wide source border. Film output only needs to cover
+      // downstream detail; imageSteps still extracts its complete film input halo.
+      const core = clips?.[detailLog ? 'usm' : 'clarity'] ?? { x: 0, y: 0, w: src.w, h: src.h };
+      const key = `${ceKey}|${pick(u, BEFORE_CLARITY)}|${JSON.stringify(settings)}|${detailLog ? llKey + '|' + photoClarity : ''}|${this.L.stack.generation}|${JSON.stringify([recipe.retouch, recipe.retouchScales, this.L.retouchMade?.removeKey, recipe.lens, recipe.captureSharpening, recipe.noiseReduction, recipe.profiledDenoise, !!opts.live])}`;
+      // A completed regional result has a semantic source identity, even if an
+      // intermediate capture/lens texture was replaced. Local capture/denoise is
+      // tied to this rectangle; a completed whole-photo capture can cross rectangles.
+      const globallyCaptured = !!(src.captureApplied && this.regionMade?.input === this.fullCapture.csOut?.tex && this.fullCapture.csMade);
+      const pan: FilmPanContext | undefined = this.L === this.region && !opts.live && !this.profiledOwed && this.regionMade &&
+        !recipe.retouch.length && !recipe.masks.length && !recipe.texture && !recipe.clarity && !recipe.color && !lookColor
+        ? { input: this.regionMade.input, preview: this.regionProductsSource,
+          capture: globallyCaptured ? undefined : this.regionMade.source.capture,
+          key: JSON.stringify([recipe, frame, this.detailOrder ?? Engine.detailOrder, src.fullW, src.fullH, src.white, src.camera, src.lens,
+            spatialFilm.id, this.inject?.toneAnalysis, globallyCaptured ? null : [settings.origin, src.w, src.h, src.capture?.radius, src.capture?.threshold]]),
+          x: settings.origin![0], y: settings.origin![1] } : undefined;
+      const sameScene = (a?: FilmPanContext, b?: FilmPanContext) => !!a && !!b &&
+        a.input === b.input && a.preview === b.preview && a.capture === b.capture && a.key === b.key;
+      // Histogram/Fit and zoomed preview sources alternate. Retain both bounded
+      // maps instead of destroying one whenever the other is sampled.
+      if (this.L === this.whole && this.L.filmPrintMade?.input !== src.tex && src.w * src.h <= 6_000_000) {
+        if (this.L.filmPrintOther?.input === src.tex) {
+          [this.L.filmPrintMade, this.L.filmPrintOther] = [this.L.filmPrintOther, this.L.filmPrintMade];
+        } else if (this.L.filmPrintMade && this.L.filmPrintMade.out.w * this.L.filmPrintMade.out.h <= 6_000_000) {
+          const other = this.L.filmPrintOther;
+          if (other) { g.free(other.out); if (other.held) g.free(other.held); }
+          this.L.filmPrintOther = this.L.filmPrintMade;
+          this.L.filmPrintMade = null;
+        }
+      }
+      const made = this.L.filmPrintMade;
+      const inputKey = JSON.stringify([recipe.retouch, recipe.retouchScales, this.L.retouchMade?.removeKey, recipe.lens, recipe.captureSharpening, recipe.noiseReduction, recipe.profiledDenoise]);
+      const liveKey = `${spatialFilm.id}|${JSON.stringify(settings)}|${inputKey}|${this.L.stack.generation}`;
+      const wantHeld = opts.target === 'screen' || !!opts.prepare && src.w * src.h <= 4_000_000;
+      if (opts.live && made?.input === src.tex && made.key && made.liveKey === liveKey && made.held && !missingRects(core, made.coverage).length) {
+        filmPrintMap = made.held.tex; u.uFilmPrintReady = 2; this.mapsHeld = true; return;
+      }
+      const reuse = !!made && made.out.w === src.w && made.out.h === src.h &&
+        (made.input === src.tex && made.key === key || sameScene(made.pan, pan) && made.pan!.x === pan!.x && made.pan!.y === pan!.y) &&
+        (!wantHeld || !!made.held);
+      if (reuse && !missingRects(core, made.coverage).length) {
+        made.input = src.tex; made.key = key; made.liveKey = liveKey; made.pan = pan; made.core = core;
+        made.coverage = [...made.coverage.filter(r => !covers(core, r)), core].slice(-8);
+        filmPrintMap = made.out.tex; u.uFilmPrintReady = 1; return;
+      }
+      const out = made?.out.w === src.w && made.out.h === src.h ? made.out : g.target(src.w, src.h, true);
+      const held = wantHeld ? made?.held?.w === src.w && made.held.h === src.h ? made.held : g.target(src.w, src.h, true) : undefined;
+      if (made && out !== made.out) g.free(made.out);
+      if (made?.held && held !== made.held) g.free(made.held);
+      this.L.filmPrintMade = null;
+      const renderer = this.spectralRenderer ??= new FilmRenderGpu(g);
+      const clip = g.clip;
+      g.clip = null;
+      let complete = false;
+      try {
+        const coverage = reuse ? [...made.coverage] : [];
+        const carry = this.filmRegionCarry;
+        if (!reuse && carry?.pan && pan && sameScene(carry.pan, pan) && (!wantHeld || carry.held)) {
+          // Retain visited areas too, not just their intersection with the current
+          // view. The existing output texture has room; history is bounded to eight rectangles.
+          for (const valid of carry.coverage) {
+            const x = Math.max(0, carry.pan.x + valid.x - pan.x);
+            const y = Math.max(0, carry.pan.y + valid.y - pan.y);
+            const x1 = Math.min(src.w, carry.pan.x + valid.x + valid.w - pan.x);
+            const y1 = Math.min(src.h, carry.pan.y + valid.y + valid.h - pan.y);
+            if (x1 <= x || y1 <= y) continue;
+            const copy = (from: Target, to: Target) => {
+              const sx = x + pan.x - carry.pan!.x, sy = y + pan.y - carry.pan!.y;
+              g.gl.bindFramebuffer(g.gl.READ_FRAMEBUFFER, from.fbo);
+              g.gl.bindFramebuffer(g.gl.DRAW_FRAMEBUFFER, to.fbo);
+              g.gl.blitFramebuffer(sx, sy, sx + x1 - x, sy + y1 - y, x, y, x1, y1, g.gl.COLOR_BUFFER_BIT, g.gl.NEAREST);
+            };
+            copy(carry.out, out); if (held && carry.held) copy(carry.held, held);
+            coverage.push({ x, y, w: x1 - x, h: y1 - y });
+          }
+        }
+        if (this.L === this.region) this.dropFilmRegionCarry();
+        for (const strip of missingRects(core, coverage)) yield* renderer.imageSteps(src.w, src.h, spatialFilm.film, lutTex, settings, out, t => {
+          bindDevelop(clarity);
+          tap(t, 15, { uFilmPrintReady: 0, uTextureOn: eqOn ? 1 : 0, uClarityOn: detailLog && (ll || previewClarity) ? 1 : 0 });
+        }, undefined, held, strip);
+        this.L.filmPrintMade = { input: src.tex, key, liveKey, core, coverage: [...coverage.filter(r => !covers(core, r)), core].slice(-8), pan, out, held };
+        complete = true;
+        filmPrintMap = out.tex; u.uFilmPrintReady = 1;
+      } finally {
+        g.clip = clip;
+        renderer.release();
+        if (!complete) { g.free(out); if (held) g.free(held); }
+      }
+    }.bind(this);
+    if (!detailLog) yield* prepareFilm();
     const previewClarity = directPreview ? preview?.clarityMap : null;
     if (previewClarity) {
       clarity = previewClarity.tex; u.uClarityScale = previewClarity.scale; u.uClarityPreview = 1; this.mapsHeld = true;
@@ -3917,6 +4076,7 @@ export class Engine {
       clarity = out.tex;
       u.uClarityScale = buildAmount === photoClarity ? 1 : clarityScale(photoClarity, buildAmount)!;
     }
+    if (detailLog) yield* prepareFilm();
     if (opts.products) {
       if (ll) {
         opts.products.clarity = this.L.clarityBoundaries;
@@ -4161,6 +4321,8 @@ export class Engine {
       if (!complete) {
         this.eachLane(() => {
           const L = this.L;
+          if (L.filmPrintMade) L.filmPrintMade.key = '';
+          if (L.filmPrintOther) L.filmPrintOther.key = '';
           L.eqMade = L.eqPhoto = L.llMade = L.usmMade = L.printMade = L.ceMade = L.ceScene = L.ceLookMade = null;
           for (const d of [L.dh, ...L.dhMasked]) if (d) d.input = null;
         });
@@ -4294,6 +4456,8 @@ export class Engine {
 
   dispose() {
     this.freeFilm();
+    this.spectralRenderer?.dispose();
+    this.spectralRenderer = null;
     this.clearCaptureCache();
     this.denoiser?.dispose();
     if (this.sharpSampler) this.gpu.gl.deleteSampler(this.sharpSampler);

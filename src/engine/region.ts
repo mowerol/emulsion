@@ -23,6 +23,21 @@ export interface PixelRect {
   h: number;
 }
 
+/** Disjoint strips of `need` not already present in a completed rectangular map. */
+export function missingRects(need: PixelRect, have?: PixelRect | PixelRect[]): PixelRect[] {
+  if (Array.isArray(have)) return have.reduce((missing, r) => missing.flatMap(p => missingRects(p, r)), [need]);
+  if (!have) return [need];
+  const x0 = Math.max(need.x, have.x), y0 = Math.max(need.y, have.y);
+  const x1 = Math.min(need.x + need.w, have.x + have.w), y1 = Math.min(need.y + need.h, have.y + have.h);
+  if (x1 <= x0 || y1 <= y0) return [need];
+  return [
+    { x: need.x, y: need.y, w: need.w, h: y0 - need.y },
+    { x: need.x, y: y1, w: need.w, h: need.y + need.h - y1 },
+    { x: need.x, y: y0, w: x0 - need.x, h: y1 - y0 },
+    { x: x1, y: y0, w: need.x + need.w - x1, h: y1 - y0 },
+  ].filter(r => r.w > 0 && r.h > 0);
+}
+
 /**
  * The rectangle of the source (in its texture's pixels, W × H) under the part of the frame the
  * view shows: the view's corners mapped through crop and perspective (a projective map takes
@@ -56,6 +71,8 @@ export interface ReachSetup {
   usmSigma?: number | null;
   /** Scanner sharpness on. */
   scannerSharpen?: boolean;
+  /** Film-layer spatial effects plus scanner optics, in source pixels. */
+  film?: number;
   /** Four fine local-Laplacian levels; their reduction/collapse halo. */
   clarity?: boolean;
   clarityCount?: number;
@@ -84,12 +101,12 @@ export function lensReach(l: LensSpline, W: number, H: number): number {
  */
 export function regionReach(s: ReachSetup): number {
   const o = own(s);
-  return Math.ceil(o.denoise + o.capture + o.lens + o.dehaze + o.texture + o.color + o.clarity + o.usm + o.scanner);
+  return Math.ceil(o.denoise + o.capture + o.lens + o.dehaze + o.texture + o.color + o.clarity + o.usm + o.scanner + o.film);
 }
 
 /** Each stage's own reach, unrounded (see regionReach). */
 function own(s: ReachSetup) {
-  const o = { denoise: 0, capture: 0, lens: 0, dehaze: 0, texture: 0, color: 0, clarity: 0, usm: 0, scanner: 0 };
+  const o = { denoise: 0, capture: 0, lens: 0, dehaze: 0, texture: 0, color: 0, clarity: 0, usm: 0, scanner: 0, film: s.film ?? 0 };
   // denoiseprofile.c tiling_callback: overlap 1 << max_scale (its thresholds come from the
   // region's own statistics, as from each tile's upstream).
   if (s.denoise) o.denoise = 1 << s.denoise;
@@ -123,7 +140,7 @@ export interface StageReach { dehaze: number; texture: number; color: number; cl
  */
 export function stageReach(s: ReachSetup): StageReach {
   const o = own(s);
-  const usm = o.usm + o.scanner, clarity = usm + o.clarity, color = clarity + o.color, texture = color + o.texture, dehaze = texture + o.dehaze;
+  const usm = o.usm + o.scanner, clarity = usm + o.clarity, color = clarity + o.film + o.color, texture = color + o.texture, dehaze = texture + o.dehaze;
   return { dehaze: Math.ceil(dehaze), texture: Math.ceil(texture), color: Math.ceil(color), clarity: Math.ceil(clarity), usm: Math.ceil(usm) };
 }
 

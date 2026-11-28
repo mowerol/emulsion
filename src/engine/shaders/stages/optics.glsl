@@ -10,7 +10,9 @@
 
 uniform sampler2D uBlurTex;  // half-resolution blurred source
 uniform sampler2D uHalTex;   // new: .rgb halation field; original: .a blurred halation energy
+#define FILM_PRINT_TEX uHalTex
 uniform sampler2D uGlowTex;  // new: .rgb diffusion field; original: .rgb blurred highlights
+uniform float uFilmSpatial; // Film-layer optics are rendered by FilmRenderGpu.
 uniform float uStore;        // scale used when storing into 8-bit targets
 uniform float uSharp;
 uniform float uHal;
@@ -29,6 +31,7 @@ uniform float uGlowFraction;
 // Approved (Oli, 2026-11-10): RGB instead of spectral film exposures, Gaussian pyramid.
 // New optics act on exposed scene light, before detail, grading and the look.
 vec3 stageOpticsScene(vec3 x, vec2 uv) {
+  if (uFilmSpatial > 0.5) return x;
   if (uGlowModel > 1.5 && uGlow > 0.0)
     x = (1.0 - uGlowFraction) * x + uGlowFraction * texture(uGlowTex, uv).rgb / uStore;
   if (uHalModel > 1.5 && uHal > 0.0)
@@ -45,6 +48,7 @@ vec3 stageSharpen(vec3 x, vec2 uv) {
 }
 
 vec3 stageOptics(vec3 x, vec2 uv) {
+  if (uFilmSpatial > 0.5) return x;
   if (uHalModel < 1.5 && uHal > 0.0) x += uHalCol * (texture(uHalTex, uv).a / uStore) * uHal * HALATION_GAIN;
   if (uGlowModel < 1.5 && uGlow > 0.0) x = x * (1.0 - 0.2 * uGlow) + (texture(uGlowTex, uv).rgb / uStore) * uGlow * 0.95;
   return x;

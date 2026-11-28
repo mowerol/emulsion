@@ -49,6 +49,8 @@ import lut from './shaders/stages/lut.glsl?raw';
 import film from './shaders/stages/film.glsl?raw';
 import filmcore from './shaders/stages/filmcore.glsl?raw';
 import filmdev from './shaders/filmdev.frag.glsl?raw';
+import filmrender from './shaders/filmrender.frag.glsl?raw';
+import filmblur from './shaders/filmblur.frag.glsl?raw';
 import ce from './shaders/ce.frag.glsl?raw';
 import maskrefine from './shaders/maskrefine.frag.glsl?raw';
 import eq from './shaders/eq.frag.glsl?raw';
@@ -95,6 +97,8 @@ export const SHADERS = {
   lenscorrect: assemble(lenscorrect, SHADER_FILES),
   develop: assemble(develop, SHADER_FILES),
   filmdev: assemble(filmdev, SHADER_FILES),
+  filmrender: assemble(filmrender, SHADER_FILES),
+  filmblur,
   dehaze: assemble(dehazePass, SHADER_FILES),
   dehazeGf: assemble(dehazeGf, SHADER_FILES),
   maskFold: assemble(maskFold, SHADER_FILES),

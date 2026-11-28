@@ -16,6 +16,7 @@ import type { CaptureInfo } from '../backend/api';
 import { noiseEnabled } from '../film/noisereduction';
 import { Engine, type HalfImage, type Source, type View, type CaptureWork } from './engine';
 import { InputMode } from './params';
+import { PanPreview } from './panpreview';
 import type { Recipe } from '../film/recipe';
 import type { Xy } from './whitebalance';
 import type { CameraMetadata } from '../film/profiles';
@@ -160,6 +161,7 @@ const caf: (id: number) => void = typeof cancelAnimationFrame === 'function' ? c
 
 export class DevelopLoop {
   readonly engine: Engine;
+  private panPreview: PanPreview;
   private sources = new Map<number, Source>();
   private uploads = new Map<number, { img: HalfImage; origin?: string; received: number; capture?: Extract<ToLoop, { type: 'capture' }> }>();
   private state: FrameState | null = null;
@@ -214,6 +216,7 @@ export class DevelopLoop {
   constructor(canvas: HTMLCanvasElement | OffscreenCanvas, private post: (m: FromLoop, transfer?: Transferable[]) => void, retouchWorker?: Worker) {
     this.memory = trackTextures();
     this.engine = new Engine(canvas);
+    this.panPreview = new PanPreview(this.engine.gpu);
     this.engine.cacheCapture = (import.meta as { env?: Record<string, string> }).env?.VITE_CAPTURE_CACHE !== '0';
     this.workChannel = new MessageChannel();
     this.workChannel.port1.onmessage = ({ data }: MessageEvent<number>) => {
@@ -496,6 +499,12 @@ export class DevelopLoop {
     let cancelWork = () => {};
     let preparation: ReturnType<Engine['prepareFrame']> | null = null;
     let preparationStart = 0, lastStep = 0;
+    // A pan changes only view coordinates. Keep the last exact pixels moving immediately,
+    // with a whole-frame snapshot for newly uncovered edges; processing resumes after settling.
+    // Split's divider is in screen coordinates, so it must use the ordinary renderer.
+    const previewKey = JSON.stringify([st.histogramFor, st.sourceVersion, st.recipe, st.seed, st.compare,
+      st.frame, st.outside, st.clipping, st.sharpenMask, st.maskShow, st.detailOrder, st.retouchShow]);
+    const canPreview = st.split === undefined;
     const initialSource = this.sources.get(st.source);
     let captureDeferred = !!(st.sizeKnown && st.full && !st.compare && st.recipe?.captureSharpening &&
       initialSource?.mode === InputMode.SceneLinear && this.resolutionPresented.get(initialSource) !== st.viewKey && !engine.captureReady(initialSource, st.recipe));
@@ -551,11 +560,14 @@ export class DevelopLoop {
       // `live`); the settle render below remakes them exactly.
       const live = !settled && this.held;
       try {
-        const renderOpts = opts(moving, draft, live);
+        // Capture changes the film input. Publish resolution first, then build spatial film once.
+        const renderOpts = { ...opts(moving, draft, live), deferFilm: captureDeferred && st.recipe?.filmVersion === 2 };
         const renderRecipe = captureDeferred ? resolutionRecipe : st.recipe;
         // A new Film grain bake is prepared in steps too (Engine.filmBakeOwed), so the window stays
         // responsive and shows its status while it bakes.
-        const refining = settled || (!live && !moving && (st.full || this.releasePending || engine.inexact || preparation !== null || (!st.compare && engine.filmBakeOwed(source, renderRecipe))));
+        const panStart = performance.now();
+        const cachedPan = moving && canPreview && this.panPreview.draw(previewKey, st.view, st.width, st.height);
+        const refining = !cachedPan && (settled || (!live && !moving && (st.full || this.releasePending || engine.inexact || preparation !== null || (!st.compare && engine.filmBakeOwed(source, renderRecipe)))));
         if (refining && !preparation) {
           preparation = engine.prepareFrame(source, renderRecipe, renderOpts);
           preparationStart = performance.now();
@@ -582,8 +594,16 @@ export class DevelopLoop {
             return;
           }
         }
-        const t0 = performance.now();
-        engine.render(source, renderRecipe, renderOpts);
+        const t0 = cachedPan ? panStart : performance.now();
+        if (cachedPan) { engine.stoodIn = true; engine.fencePresentation(); }
+        else {
+          engine.stoodIn = false;
+          engine.render(source, renderRecipe, renderOpts);
+          if (canPreview && !moving && !live && !draft && !captureDeferred && !engine.inexact && !engine.stoodIn) {
+            this.panPreview.save(previewKey, st.view);
+            engine.fencePresentation();
+          }
+        }
         this.presentedPhoto = st.histogramFor;
         this.post({ type: 'presented', photo: st.histogramFor, width: st.width, height: st.height });
         this.reportMemory();
@@ -766,6 +786,7 @@ export class DevelopLoop {
     for (const s of this.sources.values()) this.engine.release(s);
     this.sources.clear();
     this.uploads.clear();
+    this.panPreview.dispose();
     this.engine.dispose();
   }
 }
