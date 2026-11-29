@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { describe, expect, it } from 'vitest';
 import { findPairs, foldPairs } from './pairs';
+import { NO_META } from './meta';
 
 const photo = (rel: string, over: Partial<{ recipe: unknown; rating: number; label: string | null; flag: 'pick' | 'reject' | null }> = {}) => ({
   path: `/roll/${rel}`,
@@ -34,6 +35,19 @@ describe('RAW+JPEG pairs', () => {
       expect(shown).toHaveLength(2);
       expect(hidden).toHaveLength(0);
       expect(shown[0].pair).toBeNull();
+    }
+  });
+
+  it('folds a camera JPEG whose only metadata is its capture date, but not one with typed metadata', () => {
+    // XMP Toolkit's smart handler reports a camera JPEG's EXIF capture time as IPTC Date Created
+    // (an OM-3 folder: all 80 ORF+JPG pairs stayed unfolded).
+    const camera = { ...photo('PB072172.JPG'), meta: { ...NO_META, dateCreated: '2026-11-07T11:46:55-05:00' } };
+    const folded = foldPairs([photo('PB072172.ORF'), camera]);
+    expect(folded.hidden.map((p) => p.rel)).toEqual(['PB072172.JPG']);
+    expect(folded.shown[0].pair).toBe('/roll/PB072172.JPG');
+    for (const meta of [{ ...camera.meta, title: 'Low tide' }, { ...camera.meta, keywords: ['Beach'] }]) {
+      const kept = foldPairs([photo('PB072172.ORF'), { ...camera, meta }]);
+      expect(kept.hidden).toHaveLength(0);
     }
   });
 

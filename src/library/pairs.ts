@@ -20,8 +20,13 @@ export interface Pairable {
 const JPEG = /\.jpe?g$/i;
 /** Folder and file name without its extension, case-insensitive: what pairs a RAW with its JPEG. */
 const stemOf = (rel: string) => rel.replace(/\.[^./]+$/, '').toLowerCase();
-/** A JPEG with an edit, stars, a tag or a flag is never folded away, so no work is hidden. */
-const marked = (p: Pairable) => p.recipe !== null || p.rating > 0 || p.label !== null || p.flag !== null || !isEmptyMeta(p.meta);
+/**
+ * A JPEG with an edit, stars, a tag, a flag or metadata is never folded away, so no work is hidden.
+ * Date Created alone doesn't count: reading a camera JPEG's XMP reports its EXIF capture time there
+ * (the XMP Toolkit's smart handler), so every camera JPEG would otherwise stay unfolded.
+ */
+const marked = (p: Pairable) => p.recipe !== null || p.rating > 0 || p.label !== null || p.flag !== null ||
+  !isEmptyMeta(p.meta && { ...p.meta, dateCreated: '' });
 
 /** Each RAW's JPEG twin, by RAW path, whether or not it can be folded. */
 export function findPairs<T extends Pairable>(photos: T[]): Map<string, T> {
