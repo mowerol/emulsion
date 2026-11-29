@@ -4,7 +4,7 @@ import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { Panel } from '../../src/ui/Panel';
 import { WorkspaceMenu } from '../../src/ui/WorkspaceMenu';
-import { defaultRecipe } from '../../src/film/recipe';
+import { defaultRecipe, grainTypeOf, normalizeRecipe } from '../../src/film/recipe';
 import { activePhoto, useApp } from '../../src/library/store';
 import { addControlWorkspace, CONTROL_WORKSPACE_KEY, defaultControlWorkspace, getControlLayout, saveControlWorkspace, useControlWorkspace, useWorkspaceLibrary } from '../../src/ui/controlworkspace';
 import { WORKSPACE_GROUPS } from '../../src/ui/workspacegroups';
@@ -85,6 +85,29 @@ try {
     else {
       document.querySelector<HTMLButtonElement>('.workspace-menu-button')!.click(); await wait();
       assert(document.querySelector('#personal-temperature') && !document.querySelector('#personal-sharpen'), 'Minimal did not keep saved visibility');
+      const pick = async (id: string, value: string) => {
+        const select = document.querySelector<HTMLSelectElement>(`#${id}`);
+        assert(select, `Minimal is missing ${id}`);
+        select!.value = value;
+        select!.dispatchEvent(new Event('change', { bubbles: true })); await wait();
+      };
+      assert(document.querySelector<HTMLSelectElement>('#grain-type')?.value === 'film', 'Minimal did not select Film grain by default');
+      assert([...document.querySelectorAll<HTMLOptionElement>('#grain-type option')].map(o => o.value).join(',') === 'film,classic', 'Minimal is missing a grain type');
+      await pick('grain-type', 'classic');
+      const savedStandard = normalizeRecipe(JSON.parse(JSON.stringify(activePhoto()!.recipe)));
+      assert(grainTypeOf(savedStandard) === 'classic', 'Standard grain did not survive saving');
+      await click('Reset Grain');
+      assert(document.querySelector<HTMLSelectElement>('#grain-type')?.value === 'film' && activePhoto()!.recipe!.grain === 0, 'Minimal Grain reset did not select Film');
+      await editValue('Grain amount value', '20');
+      for (const filter of ['pro-mist', 'glimmerglass', 'cinebloom', 'black-pro-mist']) {
+        await pick('glow-filter', filter);
+        assert((activePhoto()!.recipe!.glowFilter ?? 'black-pro-mist') === filter, `Minimal did not apply ${filter}`);
+      }
+      await editValue('Film structure value', '65');
+      assert(activePhoto()!.recipe!.filmStructure === 65, 'Minimal Film structure cannot edit the photo');
+      await pick('glow-filter', 'cinebloom');
+      await click('Reset Optics');
+      assert(activePhoto()!.recipe!.filmStructure === 0 && !activePhoto()!.recipe!.glowFilter && activePhoto()!.recipe!.grain === 20, 'Minimal Optics reset failed or changed Grain');
       await editValue('Exposure value', '1.25');
       assert(activePhoto()!.recipe!.exposure === 1.25, 'Minimal controls cannot edit a photo');
       await click('Reset Exposure');
@@ -102,7 +125,7 @@ try {
       await chooseWorkspace('Minimal');
       assert(JSON.stringify(useControlWorkspace.getState()) === personal && JSON.stringify(useWorkspaceLibrary.getState()) === library, 'Using Minimal changed personal workspaces');
       assert(document.querySelectorAll('.personal-group-tabs button').length === 3, 'Minimal has the wrong tabs');
-      document.body.dataset.result = 'PASS: Minimal built-in menu, saved layout, native controls, resets, colour, masks, switching and personal workspace isolation';
+      document.body.dataset.result = 'PASS: Minimal Film grain default, both grain types, four Glow filters, Film structure, section resets, colour, masks, switching and personal workspace isolation';
     }
   }
   else if (look === 'newshot') { await openWorkspaceMenu(); menuItem('New workspace…').click(); await wait(); document.body.dataset.result = 'PASS: new workspace editor'; }

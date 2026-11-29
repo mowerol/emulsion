@@ -84,6 +84,13 @@ describe('personal control recipe adapters', () => {
     expect(next.wb!.temperature).toBeCloseTo(workspaceSlider('temperature')!.fallback(recipe, context));
     expect(recipe.exposure).toBe(2);
   });
+  it('resets Grain type to Film in layout workspaces and marks Standard as changed', () => {
+    const film = defaultRecipe();
+    const standard = { ...film, grainType: undefined, grain: 40 };
+    expect(workspaceControlChanged('grain-type', film, context)).toBe(false);
+    expect(workspaceControlChanged('grain-type', standard, context)).toBe(true);
+    expect(resetWorkspaceControls(standard, ['grain-type'], context)).toEqual({ ...standard, grainType: 'film' });
+  });
   it('writes nested colour controls and preserves other channels and linked grading settings', () => {
     const recipe = { ...defaultRecipe(), exposure: 1, saturation: 25, shadows: 40 };
     const colour = workspaceSlider('hsl:hue:0')!.set(recipe, 12, context);

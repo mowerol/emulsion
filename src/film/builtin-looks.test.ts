@@ -9,6 +9,7 @@ import { lookChoices } from '../ui/lookbrowser';
 import { lutSourceOf } from '../library/userlooks';
 import { fujiOf } from './fujilooks';
 import { developUniforms, InputMode } from '../engine/params';
+import { filmGrainParams } from '../engine/filmgrain';
 
 describe('Emulsion built-in looks', () => {
   it.each([
@@ -20,10 +21,13 @@ describe('Emulsion built-in looks', () => {
     ['emulsion-fuji-classic-cuban-neg', { grain: 50, grainIso: 800, clarity: -40, sharpen: 20 }],
     ['emulsion-fuji-leica-x', { grain: 0, grainIso: 400, clarity: 0, sharpen: 20 }],
   ] as const)('applies the published recipe detail settings for %s', (id, expected) => {
-    const applied = withLook({ ...defaultRecipe('neutral'), grainIso: 400, sharpen: 20 }, 'emulsion-looks', id as StockId);
-    expect(applied).toMatchObject(expected);
-    expect(developUniforms(applied, { width: 64, height: 64, seed: 1, inputMode: InputMode.SceneLinear, store: 1 }).uGrain)
-      .toEqual([expected.grain / 100, expect.any(Number), expect.any(Number), 1]);
+    for (const grainType of ['film', undefined] as const) {
+      const applied = withLook({ ...defaultRecipe('neutral'), grainType, grainIso: 400, sharpen: 20 }, 'emulsion-looks', id as StockId);
+      expect(applied).toMatchObject({ ...expected, grainType });
+      expect(developUniforms(applied, { width: 64, height: 64, seed: 1, inputMode: InputMode.SceneLinear, store: 1 }).uGrain)
+        .toEqual([grainType === 'film' ? 0 : expected.grain / 100, expect.any(Number), expect.any(Number), 1]);
+      if (grainType === 'film') expect(filmGrainParams(applied, 64, 64, 1) !== null).toBe(expected.grain > 0);
+    }
   });
 
   it.each([0, 17])('preserves an older recipe edit with grain %s on reload until explicitly reapplied', (grain) => {

@@ -129,7 +129,7 @@ export const WORKSPACE_BLOCKS: WorkspaceBlock[] = [
   { id: 'masks', label: 'Masks', category: 'Tools', section: 'masks', recipeFields: ['masks'], fields: [] },
   { id: 'detail-order', label: 'Detail processing order', category: 'Tools', fields: [] },
   { id: 'glow-filter', label: 'Glow filter', category: 'Tools', fields: [], recipeFields: ['glowFilter'], reset: r => ({ ...r, glowFilter: undefined }) },
-  { id: 'grain-type', label: 'Grain type', category: 'Tools', fields: [], recipeFields: ['grainType'], reset: r => ({ ...r, grainType: undefined }) },
+  { id: 'grain-type', label: 'Grain type', category: 'Tools', fields: [], recipeFields: ['grainType'], reset: r => ({ ...r, grainType: defaultRecipe(r.stock).grainType }) },
   { id: 'grain-speed', label: 'Film speed presets', category: 'Tools', fields: [] },
 ];
 export const WORKSPACE_CATALOG = [...WORKSPACE_SLIDERS, ...WORKSPACE_BLOCKS];

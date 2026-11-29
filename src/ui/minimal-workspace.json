@@ -63,6 +63,7 @@
         },
         {
           "controls": [
+            "grain-type",
             "grain",
             "grainIso"
           ],
@@ -75,8 +76,10 @@
           "controls": [
             "halation",
             "halationSize",
+            "glow-filter",
             "glow",
-            "glowSize"
+            "glowSize",
+            "filmStructure"
           ],
           "icon": "sparkles",
           "id": "group-optics",

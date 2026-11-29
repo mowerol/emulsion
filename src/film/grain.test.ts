@@ -1,8 +1,27 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { expect, it } from 'vitest';
-import { defaultRecipe, normalizeRecipe } from './recipe';
+import { defaultRecipe, grainTypeOf, normalizeRecipe, resetSection, uneditedRecipe } from './recipe';
 import { filmGrainColor, monochromeGrain } from './grain';
 import { isStockId } from './stocks';
+
+it('selects Film grain for new photos and when the Grain section is reset', () => {
+  for (const recipe of [defaultRecipe(), uneditedRecipe({ raw: true }), uneditedRecipe({ raw: false })]) {
+    expect(grainTypeOf(recipe)).toBe('film');
+    expect(recipe.grain).toBe(0);
+    expect(grainTypeOf(normalizeRecipe(JSON.parse(JSON.stringify(recipe))))).toBe('film');
+  }
+  const standard = { ...defaultRecipe(), grainType: undefined, grain: 40 };
+  expect(grainTypeOf(resetSection(standard, 'grain'))).toBe('film');
+});
+
+it('keeps saved Standard grain when its type is absent, including after selecting Standard', () => {
+  for (const grain of [0, 40]) {
+    const standard = normalizeRecipe({ ...defaultRecipe(), grainType: undefined, grain })!;
+    expect(grainTypeOf(standard)).toBe('classic');
+    expect(standard.grain).toBe(grain);
+    expect(grainTypeOf(normalizeRecipe(JSON.parse(JSON.stringify(standard))))).toBe('classic');
+  }
+});
 
 it('includes colour automatically, ignoring the removed preview preference', () => {
   const base = { ...defaultRecipe(), grainType: 'film' as const, grain: 50 };
