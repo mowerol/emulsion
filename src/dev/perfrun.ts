@@ -798,6 +798,18 @@ export async function run(which: string) {
       out.dehaze = await sliderDrag('dehaze', 'refine');
       setSliders({ dehaze: 0 });
     }
+    if (only.includes('filmstructure')) {
+      // Film structure follows the scene adjustments before the film: drags before it (Exposure,
+      // Highlights, Saturation) and of it, at Fit and at 100%, with the saved recipe.
+      const set = async () => ({ exposure: await sliderDrag('exposure', 'develop'), highlights: await sliderDrag('highlights', 'develop'),
+        saturation: await sliderDrag('saturation', 'develop'), filmStructure: await sliderDrag('filmStructure', 'refine') });
+      out.filmStructureFit = await set();
+      await click(key('z'));
+      const z0 = performance.now(), fullW = useApp.getState().developSize!.W;
+      while (lastSrcW !== fullW && performance.now() - z0 < 60000) await wait(50);
+      await settle(1000, 60000);
+      out.filmStructure100 = await set();
+    }
     if (only.includes('denoise')) {
       // denoise (profiled): its own sliders, then Exposure with it on (cached, so no rebuild).
       // A RAW starts with Colour on ('auto'): time its two sliders, then Exposure over it, then off.

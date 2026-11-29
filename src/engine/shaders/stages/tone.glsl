@@ -68,15 +68,19 @@ float sCurve(float v, float c, float p) {
   return v < p ? p * pow(v / p, c) : 1.0 - (1.0 - p) * pow((1.0 - v) / (1.0 - p), c);
 }
 
+// Adaptive positive Whites: the print stretched above middle grey (adaptivetone.ts
+// adaptiveWhiteValue). A film stock's print takes it too (stages/film.glsl).
+vec3 stagePrintWhites(vec3 e) {
+  if (uToneWhite <= 1.0) return e;
+  float pivot = srgbOetf1(sigmoid(0.18, uSigN, 1.0));
+  return e + max(e - pivot, vec3(0.0)) * (uToneWhite - 1.0);
+}
+
 // The camera profile's print: the neutral curve per channel, with the Whites and Blacks targets.
 vec3 stageToneProfile(vec3 x) {
   vec3 e = vec3(srgbOetf1(sigmoid(x.r, uSigS, uSigMag)),
               srgbOetf1(sigmoid(x.g, uSigS, uSigMag)),
               srgbOetf1(sigmoid(x.b, uSigS, uSigMag)));
   if (uBlackToe.x > 0.0) e = vec3(blackToeLift(e.r), blackToeLift(e.g), blackToeLift(e.b));
-  if (uToneWhite > 1.0) {
-    float pivot = srgbOetf1(sigmoid(0.18, uSigN, 1.0));
-    e += max(e - pivot, vec3(0.0)) * (uToneWhite - 1.0);
-  }
-  return stageBlacks(e);
+  return stageBlacks(stagePrintWhites(e));
 }

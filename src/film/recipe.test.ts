@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { describe, expect, it } from 'vitest';
 import { SLIDERS, defaultRecipe, normalizeRecipe, recipeKey, resetAdjustments, resetSection, sectionChanged, withSettingsFrom, withStock } from './recipe';
-import { withGlowFilter, withSlider } from './recipe';
+import { filmStructureOf, withGlowFilter, withSlider } from './recipe';
 
 it('preserves saved HDR processing and adopts adaptive processing only when an old control is clear', () => {
   const legacy = normalizeRecipe({ shadows: 70, highlights: -80, whites: 25, blacks: -10 })!;
@@ -256,5 +256,40 @@ describe('camera base and optional creative look', () => {
     const r = normalizeRecipe({ ...defaultRecipe(), profile: `dcp:${'a'.repeat(64)}`, autoProfile: 'a'.repeat(64) });
     expect(r).not.toHaveProperty('profile');
     expect(r).not.toHaveProperty('autoProfile');
+  });
+});
+
+describe('Film structure (Film softness and Film edges together)', () => {
+  it('is one 0–100 slider; the two old sliders are gone', () => {
+    const def = SLIDERS.find(d => d.key === 'filmStructure')!;
+    expect([def.label, def.min, def.max]).toEqual(['Film structure', 0, 100]);
+    expect(SLIDERS.some(d => (d.key as string) === 'filmEdges' || (d.key as string) === 'filmSoftness')).toBe(false);
+    expect(filmStructureOf(defaultRecipe())).toEqual({ edges: 0, softness: 0 });
+  });
+
+  it('drives both effects by the one value', () => {
+    expect(filmStructureOf(withSlider(defaultRecipe(), 'filmStructure', 70))).toEqual({ edges: 70, softness: 70 });
+  });
+
+  it('opens saved equal values as Film structure, and keeps other saved pairs exactly', () => {
+    const same = normalizeRecipe({ filmEdges: 100, filmSoftness: 100 })!;
+    expect(same.filmStructure).toBe(100);
+    expect([same.filmEdges, same.filmSoftness]).toEqual([undefined, undefined]);
+    const apart = normalizeRecipe({ filmEdges: 150, filmSoftness: 0 })!;
+    expect(filmStructureOf(apart)).toEqual({ edges: 150, softness: 0 });
+    expect(apart.filmStructure).toBe(75);
+    const strong = normalizeRecipe({ filmEdges: 180, filmSoftness: 180 })!;
+    expect(filmStructureOf(strong)).toEqual({ edges: 180, softness: 180 });
+    expect(strong.filmStructure).toBe(100);
+    // Saved again and reopened, the same.
+    expect(filmStructureOf(normalizeRecipe(JSON.parse(recipeKey(apart)))!)).toEqual({ edges: 150, softness: 0 });
+  });
+
+  it('moving the slider or resetting the section replaces the saved pair', () => {
+    const apart = normalizeRecipe({ filmEdges: 150, filmSoftness: 0 })!;
+    expect(filmStructureOf(withSlider(apart, 'filmStructure', 40))).toEqual({ edges: 40, softness: 40 });
+    const reset = resetSection(apart, 'optics');
+    expect(filmStructureOf(reset)).toEqual({ edges: 0, softness: 0 });
+    expect(sectionChanged(reset, 'optics')).toBe(false);
   });
 });

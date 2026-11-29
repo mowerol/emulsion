@@ -22,7 +22,7 @@ export const COPY_GROUPS = {
   'Scanner finish': ['scanner', 'scannerFromLook'],
   Halation: ['halation', 'halationSize', 'halationVersion'],
   Glow: ['glow', 'glowSize', 'glowVersion', 'glowFilter'],
-  'Film edges and softness': ['filmEdges', 'filmSoftness'],
+  'Film structure': ['filmStructure', 'filmEdges', 'filmSoftness'],
   Vignette: ['vignette'],
   Grain: ['push', 'grainType', 'grain', 'grainIso', 'grainMidtones', 'grainSoftness'],
   Texture: ['texture'],
@@ -45,7 +45,7 @@ export const DEFAULT_COPY_GROUPS = ALL_COPY_GROUPS.filter(g => !OPT_IN.includes(
 
 export const COPY_SECTIONS = [
   { title: 'Develop', groups: ['Look', 'White balance', 'Exposure', 'Contrast', 'Tone character', 'Highlights', 'Shadows', 'Whites', 'Blacks', 'Tone curve'] },
-  { title: 'Colour and finish', groups: ['Vibrance', 'Saturation', 'Colour mixer', 'Colour Grading', 'Scanner finish', 'Halation', 'Glow', 'Film edges and softness', 'Vignette', 'Grain'] },
+  { title: 'Colour and finish', groups: ['Vibrance', 'Saturation', 'Colour mixer', 'Colour Grading', 'Scanner finish', 'Halation', 'Glow', 'Film structure', 'Vignette', 'Grain'] },
   { title: 'Detail and optics', groups: ['Texture', 'Clarity', 'Dehaze', 'Capture sharpening', 'Sharpening', 'Noise reduction', 'Lens corrections'] },
   { title: 'Geometry and local edits', groups: ['Crop', 'Transform', 'Masks', 'Heal and Remove'] },
 ] as const satisfies readonly { title: string; groups: readonly CopyGroup[] }[];
@@ -54,7 +54,8 @@ export interface CopiedSettings { recipe: Recipe; groups: CopyGroup[] }
 
 /** Unknown saved selections are dropped; an explicit empty selection stays empty. */
 export function normalizeCopyGroups(value: unknown): CopyGroup[] {
-  return Array.isArray(value) ? ALL_COPY_GROUPS.filter(g => value.includes(g)) : [...DEFAULT_COPY_GROUPS];
+  // 'Film edges and softness' became 'Film structure' (2026-11-28).
+  return Array.isArray(value) ? ALL_COPY_GROUPS.filter(g => value.includes(g) || g === 'Film structure' && value.includes('Film edges and softness')) : [...DEFAULT_COPY_GROUPS];
 }
 
 /** Selected neutral values clear the destination's settings, just as non-neutral values replace them. */

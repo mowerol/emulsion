@@ -158,22 +158,6 @@ describe('exact detail preparation', () => {
     expect(posted.filter(m => m.type === 'sharpening').slice(-1)[0]?.pending).toBe(false);
   });
 
-  it('prepares spatial film only after capture has finished, keeping the saved recipe intact', () => {
-    const requested = { ...recipe, filmVersion: 2 as const, captureSharpening: 50 };
-    loop.handle({ type: 'capture', key: 1, radius: .7, toCam: [], mask: new Uint8Array() });
-    loop.handle({ type: 'state', state: { ...state, sizeKnown: true, recipe: requested, saved: requested } });
-    vi.advanceTimersByTime(16); drain();
-    expect(engine.render).toHaveBeenCalledOnce();
-    expect(engine.render.mock.calls[0][2].deferFilm).toBe(true);
-    expect(engine.capturePasses).toBe(0);
-    vi.advanceTimersByTime(200); drain();
-    const final = engine.render.mock.calls[engine.render.mock.calls.length - 1];
-    expect(final[1]).toBe(requested);
-    expect(final[2].deferFilm).toBe(false);
-    expect(requested.captureSharpening).toBe(50);
-    expect(requested.filmVersion).toBe(2);
-  });
-
   it('cancels sharpening of a provisional frame when the photo changes', () => {
     loop.handle({ type: 'capture', key: 1, radius: .7, toCam: [], mask: new Uint8Array() });
     loop.handle({ type: 'state', state: { ...state, sizeKnown: true } });

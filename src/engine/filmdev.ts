@@ -15,15 +15,22 @@
 //           couplers then act on e + delta and land exactly on darktable's spatial result)
 // and the photo's light is multiplied by 10^(amount * delta) per channel.
 // Approved by Oli (2026-11-27, "two toggles"): Film edges and Film softness as two controls for
-// every look. Deviations from darktable, recorded here: the change is applied to the photo's light
-// before the scene edits (the light that exposes the film), not inside the film's development;
-// a look that is not a film stock takes Portra 400's coupler data; a film layer's log exposure is
-// changed through its own RGB channel (darktable's layers see a spectral mix); exact Gaussians.
+// every look; combined into one, Film structure, on 2026-11-28 (recipe.ts filmStructureOf).
+// Film version 2 (filmStructureLight, agreed 2026-11-28): the change is made on the light the film
+// sees, after every scene adjustment, as darktable runs spektrafilm after them; on a stock, in
+// darktable's order on the layers (softness scatters their raw exposure, edges change its log) and
+// returned to light by inverting lattice A (exposedFor), so the stock's per-pixel couplers develop
+// darktable's spatial result. Measured on an OM-3 RAW with
+// Highlights -31: version 1's placement lost ~10% of the edge effect to the tone equalizer, and its
+// per-channel change ~2-3% to the layers' spectral mix. Remaining deviations: a look that is not a
+// film stock takes Portra 400's coupler data, as a light gain per channel; exact Gaussians here.
+// Version 1 (saved edits): the change is applied to the photo's light before the scene edits, and a
+// film layer's log exposure is changed through its own RGB channel.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import type { Vec3 } from '../film/stocks';
 import { curveAt, filmCorrection, filmExposure, type Film } from './film';
-import { gaussianKernel } from './scatter';
+import { gaussianKernel, scatterImage, SCATTER_DEFAULTS } from './scatter';
 
 /** The exponential tail as three Gaussians (spektra_sim.h SF_EXPTAIL_*). */
 export const EXPTAIL_AMP = [0.1633, 0.6496, 0.1870] as const;
@@ -119,24 +126,87 @@ export function blur3(src: Float32Array, w: number, h: number, sigma: number): F
  * per-pixel couplers follow); otherwise `film` is the reference film for any look.
  */
 export function filmEdgesGain(rgb: Float32Array, w: number, h: number, pixelUm: number, film: Film, amount: number, stock: boolean): Float32Array {
-  const n = w * h, e = new Float32Array(n * 3), c = new Float32Array(n * 3);
-  for (let i = 0; i < n; i++) {
-    const ei = filmExposure(film, [rgb[3 * i], rgb[3 * i + 1], rgb[3 * i + 2]]);
-    e.set(ei, 3 * i);
-    c.set(filmCorrection(film, ei), 3 * i);
-  }
+  const n = w * h, e = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) e.set(filmExposure(film, [rgb[3 * i], rgb[3 * i + 1], rgb[3 * i + 2]]), 3 * i);
+  return edgesDelta(e, w, h, pixelUm, film, stock).map(d => 10 ** (amount * d));
+}
+
+/** Film edges' log exposure change per layer (at amount 1) from the film's log exposure `e`. */
+export function edgesDelta(e: Float32Array, w: number, h: number, pixelUm: number, film: Film, stock: boolean): Float32Array {
+  const n = w * h, c = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) c.set(filmCorrection(film, [e[3 * i], e[3 * i + 1], e[3 * i + 2]]), 3 * i);
   const spread = new Float32Array(n * 3);
   for (const comp of couplerSpread(film, pixelUm)) {
     const b = blur3(c, w, h, comp.sigma);
     for (let i = 0; i < spread.length; i++) spread[i] += comp.weight * b[i];
   }
-  const gain = new Float32Array(n * 3);
+  const delta = new Float32Array(n * 3);
   for (let i = 0; i < n; i++) {
     const own = [c[3 * i], c[3 * i + 1], c[3 * i + 2]] as Vec3, spreadAt = [spread[3 * i], spread[3 * i + 1], spread[3 * i + 2]] as Vec3;
     // A film stock's own couplers take in the correction through its receiver term (reversal films).
     const spatial = stock ? received(film, own).map((v, k) => v - received(film, spreadAt)[k]) as Vec3 : own.map((v, k) => v - spreadAt[k]) as Vec3;
-    const d = stock ? stockDelta(film, [e[3 * i], e[3 * i + 1], e[3 * i + 2]], spatial) : spatial;
-    for (let k = 0; k < 3; k++) gain[3 * i + k] = 10 ** (amount * d[k]);
+    delta.set(stock ? stockDelta(film, [e[3 * i], e[3 * i + 1], e[3 * i + 2]], spatial) : spatial, 3 * i);
   }
-  return gain;
+  return delta;
+}
+
+/** darktable's per-film scatter, clamped as spektrafilm.c process() does (SF_SCATTER_*_CLAMP_UM). */
+export const scatterOf = (film: Film) => ({ ...SCATTER_DEFAULTS, ...film.meta.scatter,
+  core: (film.meta.scatter?.core ?? SCATTER_DEFAULTS.core).map(v => Math.min(2.2, v)) as Vec3,
+  tail: (film.meta.scatter?.tail ?? SCATTER_DEFAULTS.tail).map(v => Math.min(9.7, v)) as Vec3 });
+
+/**
+ * The light whose film exposure (lattice A) is `target`: Newton's method in log10 light from
+ * `guess`, on a finite-difference Jacobian (the lattice is piecewise linear, so it lands in a few
+ * steps). Where the lattice is flat (below its range) the guess stays.
+ */
+export function exposedFor(film: Film, target: Vec3, guess: Vec3): Vec3 {
+  const h = 1e-3;
+  let l = guess.map(v => Math.log10(Math.max(v, 1e-6))) as Vec3;
+  for (let it = 0; it < 3; it++) {
+    const y = l.map(v => 10 ** v) as Vec3, e0 = filmExposure(film, y);
+    const f = e0.map((v, i) => v - target[i]);
+    const J = [0, 1, 2].map(m => [0, 1, 2].map(j => {
+      const l2 = [...l] as Vec3; l2[j] += h;
+      return (filmExposure(film, l2.map(v => 10 ** v) as Vec3)[m] - e0[m]) / h;
+    }));
+    const [a, b, c] = J[0], [d, e, g] = J[1], [p, q, r] = J[2];
+    if (Math.abs(a * (e * r - g * q) - b * (d * r - g * p) + c * (d * q - e * p)) < 1e-12) break;
+    const step = solve3(J, f);
+    l = l.map((v, i) => v - step[i]) as Vec3;
+  }
+  return l.map(v => 10 ** v) as Vec3;
+}
+
+/**
+ * Film structure (film version 2) on the light the film sees, after every scene adjustment, as
+ * darktable runs spektrafilm after them. On a film stock, darktable's order on the film's layers:
+ * Film softness scatters each layer's raw exposure (10^e, sf_halation stage 1), Film edges' change
+ * is made in the scattered layers' log exposure (sf_sim_lograw), and the light is found by
+ * inverting lattice A, so its per-pixel couplers then develop darktable's result exactly
+ * (curve(e - blur(c(e)))). Under any other look: the reference film's scatter and light gain on
+ * the RGB light, as before.
+ */
+export function filmStructureLight(rgb: Float32Array, w: number, h: number, pixelUm: number, film: Film,
+  s: { softness: number; softnessScale: number; edges: number }, stock: boolean): Float32Array {
+  const n = w * h;
+  if (!stock) {
+    const light = s.softness > 0 ? scatterImage(rgb, w, h, pixelUm, { ...SCATTER_DEFAULTS, ...film.meta.scatter, amount: s.softness, scale: s.softnessScale }) : rgb.slice();
+    if (s.edges <= 0) return light;
+    const gain = filmEdgesGain(light, w, h, pixelUm, film, s.edges, false);
+    return light.map((v, i) => v * gain[i]);
+  }
+  const e0 = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) e0.set(filmExposure(film, [rgb[3 * i], rgb[3 * i + 1], rgb[3 * i + 2]]), 3 * i);
+  let raw: Float32Array = e0.map(v => 10 ** v);
+  if (s.softness > 0) raw = scatterImage(raw, w, h, pixelUm, { ...scatterOf(film), amount: s.softness, scale: s.softnessScale });
+  const e = raw.map(v => Math.log10(Math.max(v, 0) + 1e-10));
+  const d = s.edges > 0 ? edgesDelta(e, w, h, pixelUm, film, true) : new Float32Array(n * 3);
+  const out = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) {
+    const target = [0, 1, 2].map(k => e[3 * i + k] + s.edges * d[3 * i + k]) as Vec3;
+    const guess = [0, 1, 2].map(k => rgb[3 * i + k] * 10 ** (target[k] - e0[3 * i + k])) as Vec3;
+    out.set(exposedFor(film, target, guess), 3 * i);
+  }
+  return out;
 }

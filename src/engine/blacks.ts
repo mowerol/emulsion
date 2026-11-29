@@ -5,8 +5,8 @@
 // Translated from C++ to TypeScript. The curve, its Shadow compression (fixed at upstream's
 // default 50) and its application as one gain from 0.299/0.587/0.114 luminance are unchanged.
 // Deviation agreed with Oli (2026-11-25): it runs on Emulsion's linear print (white at 1) after
-// the neutral sigmoid, not before RawTherapee's own tone curve, since Emulsion's scene light has
-// no white point. Slider mapping is ours, fitted to a measured neutral ramp (see blackParam).
+// the neutral sigmoid or on a Spectral Film stock's print (2026-11-28, film.ts filmPrintBlend), not
+// before RawTherapee's own tone curve, since Emulsion's scene light has no white point. Slider mapping is ours, fitted to a measured neutral ramp (see blackParam).
 // SPDX-License-Identifier: GPL-3.0-or-later
 import type { Vec3 } from '../film/stocks';
 import { srgbEotf, srgbOetf } from './color';

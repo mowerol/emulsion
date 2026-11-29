@@ -85,10 +85,18 @@ export interface Recipe {
   saturation: number;
   halation: number;
   glow: number;
-  /** Film edges: the spatial part of a film's DIR couplers, 0–200, 100 the film's own (engine/filmdev.ts). */
-  filmEdges: number;
-  /** Film softness: light scattering in the film's layers, 0–200: to 100 darktable's scatter amount, then its scatter size to 2× (engine/scatter.ts). */
-  filmSoftness: number;
+  /**
+   * Film structure, 0–100 (100 the film's own): light scattering in the film's layers (Film softness,
+   * darktable's scatter amount, engine/scatter.ts) and the spatial part of its DIR couplers (Film
+   * edges, engine/filmdev.ts) together, as they always occur in film. Read through filmStructureOf.
+   */
+  filmStructure: number;
+  /**
+   * Film edges and Film softness as saved when they were two sliders (0–200), present only when the
+   * pair is not one Film structure value; they render as saved until Film structure is moved.
+   */
+  filmEdges?: number;
+  filmSoftness?: number;
   halationSize: number;
   glowSize: number;
   /** Absent: original renderer; 2: still/strong; 3: still/weak anti-halation. */
@@ -172,7 +180,7 @@ export function normalizeColor(input: unknown): ColorAdjust | null {
   return tidyColor({ hue: list(o.hue, -HUE_MAX, HUE_MAX), sat: list(o.sat, -100, 100), bright: list(o.bright, -100, 100) });
 }
 
-export type SliderKey = Exclude<keyof Recipe, 'filmVersion' | 'grainType' | 'grainSeed' | 'toneVersions' | 'halationVersion' | 'glowVersion' | 'glowFilter' | 'noiseReduction' | 'profiledDenoise' | 'v' | 'lookEnabled' | 'stock' | 'pack' | 'lookBlend' | 'push' | 'scanner' | 'scannerFromLook' | 'curve' | 'wb' | 'crop' | 'color' | 'grading' | 'lens' | 'transform' | 'masks' | 'retouch' | 'retouchScales' | 'lookSnapshot'>;
+export type SliderKey = Exclude<keyof Recipe, 'filmVersion' | 'filmEdges' | 'filmSoftness' | 'grainType' | 'grainSeed' | 'toneVersions' | 'halationVersion' | 'glowVersion' | 'glowFilter' | 'noiseReduction' | 'profiledDenoise' | 'v' | 'lookEnabled' | 'stock' | 'pack' | 'lookBlend' | 'push' | 'scanner' | 'scannerFromLook' | 'curve' | 'wb' | 'crop' | 'color' | 'grading' | 'lens' | 'transform' | 'masks' | 'retouch' | 'retouchScales' | 'lookSnapshot'>;
 
 export interface SliderDef {
   key: SliderKey;
@@ -223,8 +231,7 @@ export const SLIDERS: SliderDef[] = [
   { key: 'halationSize', label: 'Halation size', group: 'optics', min: 20, max: 400, step: 1, default: 100, format: v => `${v}%`, hint: 'How far the warm halo spreads around bright areas.' },
   { key: 'glow', label: 'Glow', group: 'optics', min: 0, max: 100, step: 1, hint: 'Diffuses light around bright areas and softens contrast.' },
   { key: 'glowSize', label: 'Glow size', group: 'optics', min: 20, max: 400, step: 1, default: 100, format: v => `${v}%`, hint: 'How far the diffused light spreads.' },
-  { key: 'filmEdges', label: 'Film edges', group: 'optics', min: 0, max: 200, step: 1, mark: 100, hint: 'Contrast film’s development adds at edges and fine texture (DIR couplers). 100 is the film’s own (darktable’s spektrafilm); above it, stronger. Shows at 100% zoom.' },
-  { key: 'filmSoftness', label: 'Film softness', group: 'optics', min: 0, max: 200, step: 1, mark: 100, hint: 'Light spreading in the film’s layers softens the finest detail, red the most. 100 is the film’s own (darktable’s spektrafilm); above it, the light spreads further. Shows at 100% zoom.' },
+  { key: 'filmStructure', label: 'Film structure', group: 'optics', min: 0, max: 100, step: 1, hint: 'How film renders detail: light spreading in the emulsion softens the finest texture, and development makes edges crisper (spektrafilm’s scatter and DIR couplers). 100 is the film’s own. Shows at 100% zoom.' },
   { key: 'vignette', label: 'Vignette', group: 'optics', min: 0, max: 100, step: 1 },
   { key: 'grain', label: 'Amount', group: 'grain', min: 0, max: 100, step: 1, stockKey: 'grain' },
   { key: 'grainIso', label: 'Speed', group: 'grain', min: ISO_MIN, max: ISO_MAX, step: 1, stockKey: 'grainIso', log: true, hint: 'The film’s speed (ISO): faster film has coarser grain.', format: (v) => `${Math.round(v)}` },
@@ -298,8 +305,7 @@ export function defaultRecipe(stock: StockId = DEFAULT_STOCK, scanner: ScannerId
     saturation: 0,
     halation: s.halation,
     glow: 0,
-    filmEdges: 0,
-    filmSoftness: 0,
+    filmStructure: 0,
     halationSize: 100,
     glowSize: 100,
     halationVersion: 3,
@@ -371,12 +377,12 @@ const SECTION_FIELDS: Record<SectionId, (keyof Recipe)[]> = {
   whitebalance: ['wb'],
   exposure: ['exposure', 'contrast', 'toneCharacter', 'saturation', 'vibrance'],
   hdr: ['highlights', 'shadows', 'whites', 'blacks'],
-  'refine-optics': ['halationVersion', 'glowVersion', 'glowFilter', ...SLIDERS.filter(d => d.group === 'optics').map(d => d.key)],
+  'refine-optics': ['halationVersion', 'glowVersion', 'glowFilter', 'filmEdges', 'filmSoftness', ...SLIDERS.filter(d => d.group === 'optics').map(d => d.key)],
   'colour-basics': ['vibrance', 'saturation'],
   tone: SLIDERS.filter(d => d.group === 'adjust' && d.key !== 'vibrance' && d.key !== 'saturation').map(d => d.key),
   detail: SLIDERS.filter((d) => d.group === 'detail').map((d) => d.key),
   noise: ['noiseReduction', 'profiledDenoise'],
-  optics: ['halationVersion', 'glowVersion', 'glowFilter', ...SLIDERS.filter((d) => d.group === 'optics').map((d) => d.key)],
+  optics: ['halationVersion', 'glowVersion', 'glowFilter', 'filmEdges', 'filmSoftness', ...SLIDERS.filter((d) => d.group === 'optics').map((d) => d.key)],
   grain: ['grainType', 'grainSeed', ...SLIDERS.filter((d) => d.group === 'grain').map((d) => d.key)],
 };
 
@@ -443,6 +449,17 @@ export function normalizeRecipe(input: unknown): Recipe | null {
     out.shadows = clamp(o.shadows / MAX_SHADOWS_LIFT, 0, 100);
     out.toneVersions = { ...out.toneVersions, shadows: 1 };
   }
+  // Film edges and Film softness were two 0–200 sliders before Film structure (2026-11-28). A pair
+  // that one Film structure value renders the same way opens as that value; any other is kept.
+  const pair = (['filmEdges', 'filmSoftness'] as const).map(k => typeof o[k] === 'number' && Number.isFinite(o[k]) ? clamp(o[k] as number, 0, 200) : null);
+  if (pair[0] !== null || pair[1] !== null) {
+    const [edges, softness] = [pair[0] ?? 0, pair[1] ?? 0];
+    if (edges === softness && edges <= 100 && typeof o.filmStructure !== 'number') out.filmStructure = edges;
+    else if (edges !== softness || edges > 100) {
+      out.filmEdges = edges; out.filmSoftness = softness;
+      if (typeof o.filmStructure !== 'number') out.filmStructure = Math.min(100, Math.round((edges + softness) / 2));
+    }
+  }
   // Only active old effects need the legacy renderer. New adjustments start with the new model.
   out.halationVersion = out.halation === 0 ? 3 : o.halationVersion === 2 || o.halationVersion === 3 ? o.halationVersion : undefined;
   out.glowVersion = o.glowVersion === 2 || out.glow === 0 ? 2 : undefined;
@@ -478,5 +495,11 @@ export function withSlider(recipe: Recipe, key: SliderKey, value: number): Recip
   if (tone && (recipe[tone] === 0 || value === 0)) out.toneVersions = { ...recipe.toneVersions, [tone]: CURRENT_TONE[tone] };
   if (key === 'halationSize' || key === 'halation' && (recipe.halation === 0 || value === 0)) out.halationVersion = 3;
   if (key === 'glowSize' || key === 'glow' && (recipe.glow === 0 || value === 0)) out.glowVersion = 2;
+  if (key === 'filmStructure') { delete out.filmEdges; delete out.filmSoftness; }
   return out;
+}
+
+/** What Film structure asks of Film edges and Film softness (0–200, 100 the film's own). */
+export function filmStructureOf(r: Pick<Recipe, 'filmStructure' | 'filmEdges' | 'filmSoftness'>): { edges: number; softness: number } {
+  return { edges: r.filmEdges ?? r.filmStructure ?? 0, softness: r.filmSoftness ?? r.filmStructure ?? 0 };
 }

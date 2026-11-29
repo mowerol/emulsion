@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { filmCorrection, filmExposure, filmPrint, filmTextureData, parseFilm, FilmError } from './film';
+import { filmCorrection, filmExposure, filmPrint, filmPrintBlend, filmTextureData, parseFilm, FilmError } from './film';
+import { blacksPrint } from './blacks';
+import { adaptiveWhiteValue } from './adaptivetone';
 import type { Vec3 } from '../film/stocks';
 import fixture from './fixtures/film-gold200.json';
 
@@ -35,6 +37,33 @@ describe('Film stage (darktable spektrafilm, baked)', () => {
     expect(Math.max(...grey) - Math.min(...grey)).toBeLessThan(0.06);
   });
 
+  it('takes Blacks on the stock’s print, as the camera profile’s print does', () => {
+    const profile: Vec3 = [0.3, 0.3, 0.3];
+    const dark = filmPrint(gold, [2 ** -10, 2 ** -10, 2 ** -10]), mid = filmPrint(gold, [0.18, 0.18, 0.18]);
+    const blend = (film: Vec3, amount: number, blacks: number, white = 1) => filmPrintBlend(profile, film, amount, { blacks, white });
+    expect(blend(dark, 1, 0)).toEqual(dark);
+    expect(blend(dark, 1, -60)).toEqual(blacksPrint(dark, -60));
+    // The paper's black deepens or opens; white is unchanged.
+    expect(blend(dark, 1, -60)[1]).toBeLessThan(dark[1] * 0.8);
+    expect(blend(dark, 1, 60)[1]).toBeGreaterThan(dark[1] * 1.2);
+    for (const v of blend([1, 1, 1], 1, -100)) expect(v).toBeCloseTo(1, 12);
+    // Amount blends the stock's print with Blacks into the profile's (which carries its own).
+    const half = blend(mid, 0.5, -40), f = blacksPrint(mid, -40);
+    for (let k = 0; k < 3; k++) expect(half[k]).toBeCloseTo(profile[k] + 0.5 * (f[k] - profile[k]), 12);
+  });
+
+  it('takes positive Whites’ print stretch on the stock’s print, before Blacks', () => {
+    const profile: Vec3 = [0.3, 0.3, 0.3], bright = filmPrint(gold, [0.9, 0.9, 0.9]), dark = filmPrint(gold, [2 ** -10, 2 ** -10, 2 ** -10]);
+    const white = 1.25;
+    const got = filmPrintBlend(profile, bright, 1, { blacks: 0, white });
+    for (let k = 0; k < 3; k++) expect(got[k]).toBeCloseTo(adaptiveWhiteValue(bright[k], white), 12);
+    expect(got[1]).toBeGreaterThan(bright[1]);
+    // Below middle grey the stretch leaves the print alone, so Blacks sees the same shadows.
+    expect(filmPrintBlend(profile, dark, 1, { blacks: -60, white })).toEqual(blacksPrint(dark, -60));
+    const both = filmPrintBlend(profile, bright, 1, { blacks: -60, white });
+    expect(both).toEqual(blacksPrint(bright.map(v => adaptiveWhiteValue(v, white)) as Vec3, -60));
+  });
+
   it('inhibits more where a layer is denser', () => {
     const low = filmCorrection(gold, filmExposure(gold, [0.01, 0.01, 0.01]));
     const high = filmCorrection(gold, filmExposure(gold, [0.5, 0.5, 0.5]));
@@ -53,12 +82,15 @@ describe('Film stage (darktable spektrafilm, baked)', () => {
 });
 
 import { withLook } from '../film/looks';
-import { defaultRecipe } from '../film/recipe';
+import { defaultRecipe, filmStructureOf, normalizeRecipe } from '../film/recipe';
 describe('picking a film stock', () => {
   it('turns on its couplers’ spread and its scatter, as darktable’s defaults', () => {
     const r = withLook(defaultRecipe('neutral'), 'film', 'gold200');
-    expect([r.filmEdges, r.filmSoftness]).toEqual([100, 100]);
-    expect(withLook(defaultRecipe('neutral'), 't3mujinpack', 'gold200').filmEdges).toBe(0);
+    expect(r.filmStructure).toBe(100);
+    expect(filmStructureOf(r)).toEqual({ edges: 100, softness: 100 });
+    expect(withLook(defaultRecipe('neutral'), 't3mujinpack', 'gold200').filmStructure).toBe(0);
+    // A saved Film edges/softness pair gives way to the stock's own structure.
+    expect(filmStructureOf(withLook(normalizeRecipe({ filmEdges: 150, filmSoftness: 0 })!, 'film', 'gold200'))).toEqual({ edges: 100, softness: 100 });
   });
 });
 

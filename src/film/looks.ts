@@ -2,7 +2,7 @@
 // Look packs: sets of LUTs that render the stocks, applied on top of the camera profile's
 // rendering. New edits start with Emulsion Standard in the Emulsion collection.
 
-import type { Push, Recipe } from './recipe';
+import { filmStructureOf, type Push, type Recipe } from './recipe';
 import type { ProfileSettings } from './creative';
 import { fujiSliders, normalizeFujiRecipe, recipeLookSettings, type FujiRecipe } from './fujirecipe';
 import { STOCK, registerStock, type StockId } from './stocks';
@@ -209,7 +209,8 @@ const FILM_V2_TABLES = new Set(['fujifilm_provia_100f', 'fujifilm_velvia_100', '
 export const FILM_REFERENCE = 'film/kodak_portra_400.film';
 /** Whether Film edges or Film softness is on under a look that is not a film stock (it needs FILM_REFERENCE). */
 export function filmReferenceNeeded(recipe: import('./recipe').Recipe | null): boolean {
-  if (!recipe || !((recipe.filmEdges ?? 0) > 0 || (recipe.filmSoftness ?? 0) > 0)) return false;
+  const structure = recipe && filmStructureOf(recipe);
+  if (!structure || !(structure.edges > 0 || structure.softness > 0)) return false;
   return !recipeLookFile(recipe)?.endsWith('.film');
 }
 /** Every bundled file a recipe's render needs: its look's LUT, and the reference film when Film edges or softness needs it. */
@@ -373,7 +374,7 @@ export function withLook(recipe: Recipe, pack: PackId, stock: StockId): Recipe {
   if (!settings) return recipe;
   // A Fuji recipe also sets the photo's Grain, Clarity and Sharpness sliders (film/fujirecipe.ts `fujiSliders`).
   // A film stock develops with its couplers' spread and its scatter, as darktable's spektrafilm does by default.
-  const sliders = settings.lut?.kind === 'fuji' ? fujiSliders(settings.lut.recipe) : pack === 'film' ? { filmEdges: 100, filmSoftness: 100, filmVersion: 2 as const } : {};
+  const sliders = settings.lut?.kind === 'fuji' ? fujiSliders(settings.lut.recipe) : pack === 'film' ? { filmStructure: 100, filmEdges: undefined, filmSoftness: undefined, filmVersion: 2 as const } : {};
   return { ...recipe, ...sliders, pack, stock, lookEnabled: true, lookAmount: 100, scannerFromLook: true,
     lookSnapshot: { id: stock, name: lookName(pack, stock), kind: 'look', revision: PACK[pack].looks[stock]?.revision ?? 1, settings: structuredClone(settings) } };
 }

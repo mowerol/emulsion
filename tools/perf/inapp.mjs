@@ -10,6 +10,7 @@
 // VITE_PERF_RECIPE=<recipe JSON> applies saved settings on the scratch photo before timing;
 // `zoomdetail` reports time to resolution, final detail, and each preparation frame.
 // `pan100` checks exact settling after small/large pans; PERF_KEEP_FOCUS=1 keeps its window visible.
+// `filmstructure` drags Exposure, Highlights, Saturation and Film structure at Fit and at 100%.
 // Timings use a separate app identifier so test imports never enter the user's catalog.
 // CATALOG=real first copies the user's library catalog into that identifier's folder (CATALOG=<file>
 // copies another library.db, CATALOG=empty removes it); otherwise the last run's is used. An empty

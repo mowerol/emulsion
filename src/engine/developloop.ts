@@ -560,8 +560,7 @@ export class DevelopLoop {
       // `live`); the settle render below remakes them exactly.
       const live = !settled && this.held;
       try {
-        // Capture changes the film input. Publish resolution first, then build spatial film once.
-        const renderOpts = { ...opts(moving, draft, live), deferFilm: captureDeferred && st.recipe?.filmVersion === 2 };
+        const renderOpts = opts(moving, draft, live);
         const renderRecipe = captureDeferred ? resolutionRecipe : st.recipe;
         // A new Film grain bake is prepared in steps too (Engine.filmBakeOwed), so the window stays
         // responsive and shows its status while it bakes.
