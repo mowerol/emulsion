@@ -111,7 +111,7 @@ export interface Recipe {
   grainIso: number;
   /** darktable's grain mid-tones bias, 0 to 100: how much grain falls off in shadows and highlights. */
   grainMidtones: number;
-  /** Standard (absent): darktable's grain; 'film': the Boolean film grain model (engine/filmgrain.ts). */
+  /** Film (new edits): the Boolean film grain model; absent keeps saved Standard grain (engine/grain.ts). */
   grainType?: 'film';
   /** Film grain: how many times its grains have been reshuffled (engine/filmgrain.ts grainSeed). */
   grainSeed?: number;
@@ -314,6 +314,7 @@ export function defaultRecipe(stock: StockId = DEFAULT_STOCK, scanner: ScannerId
     grain: s.grain,
     grainIso: s.grainIso,
     grainMidtones: 100,
+    grainType: 'film',
     grainSoftness: SOFTNESS_DEFAULT,
     curve: null,
     wb: null,
@@ -466,7 +467,8 @@ export function normalizeRecipe(input: unknown): Recipe | null {
   // Sidecars from before it existed have no field: off, so they render as they did.
   out.profiledDenoise = normalizeProfiledDenoise(o.profiledDenoise);
   if (typeof o.scannerFromLook === 'boolean') out.scannerFromLook = o.scannerFromLook;
-  if (o.grainType === 'film') out.grainType = 'film';
+  // Missing means Standard in saved edits, even though new edits now select Film.
+  out.grainType = o.grainType === 'film' ? 'film' : undefined;
   if (isGlowFilter(o.glowFilter) && o.glowFilter !== 'black-pro-mist') out.glowFilter = o.glowFilter;
   if (typeof o.grainSeed === 'number' && Number.isInteger(o.grainSeed) && o.grainSeed > 0) out.grainSeed = o.grainSeed;
   const snap = o.lookSnapshot as Recipe['lookSnapshot'];
