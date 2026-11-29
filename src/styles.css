@@ -532,6 +532,13 @@ input.range:disabled { opacity: 0.35; cursor: default; }
 
 .grain-speed { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 10px; }
 .grain-speed label { font-size: 13px; }
+/* A menu among slider rows (Grain type, Film speed, Glow filter): the rows' label column, height and
+   label colour, bright once changed; the menu spans the slider and value columns, so it starts with
+   the tracks. */
+.menu-row { display: grid; grid-template-columns: 82px minmax(0, 1fr); align-items: center; gap: 0 10px; min-height: 26px; }
+.menu-row > label { color: var(--text3); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; user-select: none; }
+.menu-row.changed > label { color: var(--text); }
+.menu-row > select:not([multiple]) { width: 100%; padding: 3px 24px 3px 8px; border-radius: 5px; background-position: right 8px center; }
 .colour-warning { flex-direction: row; align-items: flex-start; gap: 8px; }
 .colour-warning p { margin: 0; font-size: 12px; line-height: 1.45; color: var(--text); }
 .colour-warning svg { width: 14px; height: 14px; margin-top: 2px; flex: none; fill: none; stroke: var(--accent); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
@@ -1659,6 +1666,7 @@ body { font-variant-numeric: tabular-nums; min-width: 1200px; }
 .section-reset.icon-btn { width: 24px; height: 24px; color: var(--accent); }
 /* Rows on one grid: label | slider | value. */
 .panel-workflow .slider { grid-template-columns: 80px minmax(0, 1fr) 48px; gap: 0 8px; min-height: 28px; }
+.panel-workflow .menu-row { grid-template-columns: 80px minmax(0, 1fr); gap: 0 8px; min-height: 28px; }
 .slider > label { color: var(--text3); font-size: 12px; }
 .slider.changed > label { color: var(--text); }
 .slider > .slider-value { grid-column: 3; grid-row: 1; width: 100%; min-width: 0; padding: 2px 3px; margin: 0 -3px 0 0; border: 1px solid transparent; border-radius: 4px; background: none;

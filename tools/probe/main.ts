@@ -1626,8 +1626,10 @@ try {
     // ?grainpanel: the Grain section on a Film grain photo at Amount 100. Picks a stock and a film
     // speed through the real menus and reports the photo's recipe after each.
     setWorkspace({ group: 'refine' });
-    localStorage.setItem('emulsion.folded', JSON.stringify(['stock', 'development', 'scanner', 'crop', 'adjust', 'curve', 'color', 'grading', 'detail', 'optics', 'noise', 'lens']));
-    const recipe = { ...defaultRecipe('neutral', 'straight'), grainType: 'film' as const, grain: 100 };
+    // ?grainpanel&optics: Optics open too, with a changed Glow filter and Film structure (row rhythm screenshots).
+    const optics = new URLSearchParams(location.search).has('optics');
+    localStorage.setItem('emulsion.folded', JSON.stringify(['stock', 'development', 'scanner', 'crop', 'adjust', 'curve', 'color', 'grading', 'detail', ...(optics ? [] : ['optics']), 'noise', 'lens']));
+    const recipe = { ...defaultRecipe('neutral', 'straight'), grainType: 'film' as const, grain: 100, ...(optics ? { filmStructure: 91, glowFilter: 'pro-mist' as const } : {}) };
     useApp.setState({ photos: [{ path: '/probe/g.ORF', rel: 'g.ORF', name: 'Grain test', size: 1, modified: 0, recipe, seed: 1, white: null, rating: 0, label: null, flag: null, raw: true, pair: null }], active: 0, view: 'develop' } as never);
     const host = document.createElement('div');
     host.style.cssText = 'position:fixed;inset:0 auto 0 0;width:340px;display:grid;z-index:100';

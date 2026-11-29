@@ -231,7 +231,7 @@ export const SLIDERS: SliderDef[] = [
   { key: 'halationSize', label: 'Halation size', group: 'optics', min: 20, max: 400, step: 1, default: 100, format: v => `${v}%`, hint: 'How far the warm halo spreads around bright areas.' },
   { key: 'glow', label: 'Glow', group: 'optics', min: 0, max: 100, step: 1, hint: 'Diffuses light around bright areas and softens contrast.' },
   { key: 'glowSize', label: 'Glow size', group: 'optics', min: 20, max: 400, step: 1, default: 100, format: v => `${v}%`, hint: 'How far the diffused light spreads.' },
-  { key: 'filmStructure', label: 'Film structure', group: 'optics', min: 0, max: 100, step: 1, hint: 'How film renders detail: light spreading in the emulsion softens the finest texture, and development makes edges crisper (spektrafilm’s scatter and DIR couplers). 100 is the film’s own. Shows at 100% zoom.' },
+  { key: 'filmStructure', label: 'Film structure', group: 'optics', min: 0, max: 100, step: 1, hint: 'Softens the finest texture and crisps edges, as film does (spektrafilm’s scatter and DIR couplers). Best judged at 100% zoom.' },
   { key: 'vignette', label: 'Vignette', group: 'optics', min: 0, max: 100, step: 1 },
   { key: 'grain', label: 'Amount', group: 'grain', min: 0, max: 100, step: 1, stockKey: 'grain' },
   { key: 'grainIso', label: 'Speed', group: 'grain', min: ISO_MIN, max: ISO_MAX, step: 1, stockKey: 'grainIso', log: true, hint: 'The film’s speed (ISO): faster film has coarser grain.', format: (v) => `${Math.round(v)}` },
