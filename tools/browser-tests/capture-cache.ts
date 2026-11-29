@@ -44,6 +44,7 @@ async function main() {
     attach(engine, full); attach(reference, exact); attach(engine, preview);
     engine.readPixels(full, recipe, 208, 146, 0, false, { x: .4, y: .35, w: .13, h: .13 }, undefined, preview);
     assert(!internal.fullCapture.csOut, 'An early regional zoom waited for a cold whole-source build');
+    const coldRegionReach = internal.regionPlan(full, recipe, { target: 'screen', view: { x: .4, y: .35, w: .13, h: .13 } }).reach;
     // Read the real GPU's initial tile flags to prove both stopped and active tiles occur.
     let mode = -1, stopped = 0, active = 0;
     const program = internal.csP, set = program.set.bind(program), draw = engine.gpu.draw.bind(engine.gpu);
@@ -73,6 +74,8 @@ async function main() {
     assert(stopped > 0 && active > 0, `Early-stop fixture has ${stopped} stopped and ${active} active tiles`);
     const retained = engine.captureCacheStat.retainedMiB * 2 ** 20;
     const cached = internal.fullCapture.csOut;
+    const readyPlan = internal.regionPlan(full, recipe, { target: 'screen', view: { x: .4, y: .35, w: .13, h: .13 } });
+    assert(readyPlan && readyPlan.reach < coldRegionReach, 'Cached whole-source capture still pads regional sharpening');
     assert(cached, 'No retained full-photo capture result');
     // With the cached result as the region's input, an unchanged view must reuse the region it
     // made, not copy and rebuild it every frame (2026-11-10: regionPlan compared the raw source,

@@ -80,8 +80,8 @@ import { LUT_UNIT } from '../../src/engine/params';
 import { loadLut, setLooksBase } from '../../src/engine/lutstore';
 import { tetrahedral, textureData, type Clut } from '../../src/engine/lut3d';
 import { PACKS, customLookId, lookFile, registerCustomLook, stockForPack, withLook } from '../../src/film/looks';
-import { filmPrint, filmTextureData, filmUniforms } from '../../src/engine/film';
-import { filmEdgesGain } from '../../src/engine/filmdev';
+import { filmPrint, filmPrintBlend, filmTextureData, filmUniforms } from '../../src/engine/film';
+import { filmEdgesGain, filmStructureLight } from '../../src/engine/filmdev';
 import { scatterImage, SCATTER_DEFAULTS } from '../../src/engine/scatter';
 import { normalizeSettings, settingsFromRecipe, withoutProfileFields } from '../../src/film/creative';
 import { blendColor } from '../../src/engine/blend';
@@ -467,6 +467,19 @@ async function probeFilm(eng: Engine) {
       const f = filmPrint(film, c), n = toneProfileRgb(c, 0, 0);
       return [0, 1, 2].map(k => n[k] + 0.5 * (f[k] - n[k])) as Vec3;
     } },
+    // Blacks (processing 3) on the stock's print, alone and blended with the profile's.
+    ...Object.fromEntries([-100, -60, 60, 100].flatMap(blacks => [1, 0.5].map(amount => [`blacks${blacks}x${amount}`, {
+      uniforms: { ...developUniforms({ ...defaultRecipe(), blacks }, stageCtx), uLutTex: LUT_UNIT, uFilmTex: LUT_UNIT, ...filmUniforms(film, amount) },
+      ref: (c: Vec3) => filmPrintBlend(blacksPrint(toneProfileRgb(c, 0, 0), blacks), filmPrint(film, c), amount, { blacks, white: 1 }),
+    }]))),
+    // Positive Whites' print stretch on the stock's print, alone and with Blacks.
+    ...Object.fromEntries([[40, 0], [100, 0], [100, -60]].map(([whites, blacks]) => {
+      const u = developUniforms({ ...defaultRecipe(), whites, blacks }, stageCtx);
+      return [`whites${whites}blacks${blacks}`, {
+        uniforms: { ...u, uLutTex: LUT_UNIT, uFilmTex: LUT_UNIT, ...filmUniforms(film, 1) },
+        ref: (c: Vec3) => filmPrintBlend(c, filmPrint(film, c), 1, { blacks, white: u.uToneWhite as number }),
+      }];
+    })),
   });
   // Whole engine: 16 flat patches of COLOURS, 8 px each.
   const P = 8, w = P * COLOURS.length, h = P;
@@ -494,9 +507,13 @@ async function probeFilm(eng: Engine) {
     return { worst8bit: worst, at, skipped, errors };
   };
   out.engineNeutral = compare(eng.readPixels(src, plain, w, h, 1), c => toneProfileRgb(c, 0, 0) as Vec3);
-  const filmRecipe = { ...withLook(plain, 'film', 'gold200') };
+  // Film version 2 (float32 tables) and saved version 1 (half floats); Gold has one table for both.
+  const filmRecipe = withLook(plain, 'film', 'gold200');
   await eng.prepare(filmRecipe);
   out.engineFilm = compare(eng.readPixels(src, filmRecipe, w, h, 1), c => filmPrint(film, c));
+  const filmV1 = { ...filmRecipe, filmVersion: undefined };
+  out.engineFilmV1 = compare(eng.readPixels(src, filmV1, w, h, 1), c => filmPrint(film, c));
+  for (const blacks of [-60, 60]) out[`engineFilmBlacks${blacks}`] = compare(eng.readPixels(src, { ...filmRecipe, blacks }, w, h, 1), c => blacksPrint(filmPrint(film, c), blacks));
   // Diagnosis: the film recipe at Amount 0 against the neutral render, pixel for pixel.
   const n0 = eng.readPixels(src, plain, w, h, 1).slice(), f0 = eng.readPixels(src, { ...filmRecipe, lookAmount: 0 }, w, h, 1).slice();
   out.neutralAll = compare(n0, c => toneProfileRgb(c, 0, 0) as Vec3, false).errors;
@@ -552,7 +569,8 @@ async function probeFilmDev(eng: Engine) {
     }
     return { worstRelative: +worst.toFixed(4), meanRelative: +(sum / (W * H * 3)).toFixed(5), effectRelative: +effect.toFixed(3), at, over2pct: over1 };
   };
-  const plain = { ...defaultRecipe('neutral', 'straight'), grain: 0, sharpen: 0, captureSharpening: 0, lookEnabled: false };
+  // The original path (film version 1): Film softness and Film edges on the source.
+  const plain = { ...defaultRecipe('neutral', 'straight'), grain: 0, sharpen: 0, captureSharpening: 0, lookEnabled: false, filmVersion: undefined };
   const ref = (await loadLut('film/kodak_portra_400.film'))!.film!;
   const gold = (await loadLut(lookFile('film', 'gold200', 0)!))!.film!;
   const pixelUm = 36000 / W;
@@ -561,7 +579,7 @@ async function probeFilmDev(eng: Engine) {
   eng.readPixels(src, { ...plain, filmEdges: 100 }, 64, 40, 1);
   out.edgesAnyLook = compare(readPass(), mul(filmEdgesGain(img, W, H, pixelUm, ref, 1, false)));
   // Edges on a film stock (its own couplers, solved for its per-pixel couplers).
-  const stock = { ...withLook(plain, 'film', 'gold200'), filmEdges: 100, filmSoftness: 0 };
+  const stock = { ...withLook(plain, 'film', 'gold200'), filmVersion: undefined, filmEdges: 100, filmSoftness: 0 };
   await eng.prepare(stock);
   eng.readPixels(src, stock, 64, 40, 1);
   out.edgesStock = compare(readPass(), mul(filmEdgesGain(img, W, H, pixelUm, gold, 1, true)));
@@ -571,6 +589,31 @@ async function probeFilmDev(eng: Engine) {
   // Past 100, darktable's scatter size: 160 is the full scatter, 1.6 times as wide.
   eng.readPixels(src, { ...plain, filmSoftness: 160 }, 64, 40, 1);
   out.softnessWide = compare(readPass(), scatterImage(img, W, H, pixelUm, { ...SCATTER_DEFAULTS, ...ref.meta.scatter, amount: 1, scale: 1.6 }));
+  // Film version 2: Film structure on the light the film sees (prepareStructure), its change
+  // against filmdev.ts filmStructureLight, at this image's pitch and at the OM-3's (a crop of a
+  // 5220 px frame, so the couplers' spread reaches ~80 px).
+  const structAny = eng as unknown as { L: { filmStructMade: { out: { fbo: WebGLFramebuffer } } | null } };
+  const readStructure = () => {
+    const px = new Float32Array(W * H * 4);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, structAny.L.filmStructMade!.out.fbo);
+    gl.readPixels(0, 0, W, H, gl.RGBA, gl.FLOAT, px);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    for (let i = 0; i < W * H; i++) for (let k = 0; k < 3; k++) px[4 * i + k] += img[3 * i + k];
+    return px;
+  };
+  const v2 = { ...plain, filmVersion: 2 as const };
+  const v2stock = { ...withLook(v2, 'film', 'gold200'), lookAmount: 100 };
+  const realUm = 36000 / 5220, real = { ...src, roi: { x: 0, y: 0, w: W / 5220, h: W / 5220 } };
+  for (const [name, source, um, recipe, film, isStock, s] of [
+    ['structureAnyLook', src, pixelUm, { ...v2, filmStructure: 0, filmEdges: 70, filmSoftness: 0 }, ref, false, { softness: 0, softnessScale: 1, edges: 0.7 }],
+    ['structureStock', src, pixelUm, { ...v2stock, filmStructure: 100, filmEdges: undefined, filmSoftness: undefined }, gold, true, { softness: 1, softnessScale: 1, edges: 1 }],
+    ['structureStockReal', real, realUm, { ...v2stock, filmStructure: 0, filmEdges: 100, filmSoftness: 0 }, gold, true, { softness: 0, softnessScale: 1, edges: 1 }],
+    ['structureStockRealBoth', real, realUm, { ...v2stock, filmStructure: 100, filmEdges: undefined, filmSoftness: undefined }, gold, true, { softness: 1, softnessScale: 1, edges: 1 }],
+  ] as const) {
+    await eng.prepare(recipe);
+    eng.readPixels(source, recipe, 64, 40, 1);
+    out[name] = compare(readStructure(), filmStructureLight(img, W, H, um, film, s, isStock));
+  }
   out.glError = gl.getError();
   return out;
 }
@@ -616,16 +659,7 @@ function probeWhiteBalance(eng: Engine) {
 
 /** Point curve stage against its lookup table, interpolated as the GPU filters it. */
 function probeCurve(eng: Engine, curve: ToneCurve) {
-  const gl = eng.gpu.gl;
   const table = curveTable(curve);
-  const tex = gl.createTexture()!;
-  gl.activeTexture(gl.TEXTURE5);
-  gl.bindTexture(gl.TEXTURE_2D, tex);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, CURVE_RES, 1, 0, gl.RGBA, gl.FLOAT, table);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-  gl.activeTexture(gl.TEXTURE0);
   const lookup = (v: number, k: number) => {
     const x = Math.min(1, Math.max(0, v)) * (CURVE_RES - 1);
     const i = Math.floor(x);
@@ -633,11 +667,9 @@ function probeCurve(eng: Engine, curve: ToneCurve) {
     return table[i * 4 + k] + (x - i) * (table[j * 4 + k] - table[i * 4 + k]);
   };
   const inputs: Vec3[] = Array.from({ length: 16 }, (_, i) => [i / 15, (i * 0.37) % 1, 1 - i / 15] as Vec3);
-  const res = probeStage(eng, ['stages/curve.glsl'], 'stageCurve(c)', inputs, {
-    curve: { uniforms: { uCurveOn: 1, uCurveTex: 5 }, ref: (c: Vec3) => c.map((v, k) => lookup(lookup(v, 0), k + 1)) as Vec3 },
+  return probeStage(eng, ['stages/curve.glsl'], 'stageCurve(c)', inputs, {
+    curve: { uniforms: { uCurveOn: 1, uCurve: Array.from(table) }, ref: (c: Vec3) => c.map((v, k) => lookup(lookup(v, 0), k + 1)) as Vec3 },
   });
-  gl.deleteTexture(tex);
-  return res;
 }
 
 /** Capture sharpening: RawTherapee's deconvolution on the GPU against the reference. */
@@ -1594,8 +1626,10 @@ try {
     // ?grainpanel: the Grain section on a Film grain photo at Amount 100. Picks a stock and a film
     // speed through the real menus and reports the photo's recipe after each.
     setWorkspace({ group: 'refine' });
-    localStorage.setItem('emulsion.folded', JSON.stringify(['stock', 'development', 'scanner', 'crop', 'adjust', 'curve', 'color', 'grading', 'detail', 'optics', 'noise', 'lens']));
-    const recipe = { ...defaultRecipe('neutral', 'straight'), grainType: 'film' as const, grain: 100 };
+    // ?grainpanel&optics: Optics open too, with a changed Glow filter and Film structure (row rhythm screenshots).
+    const optics = new URLSearchParams(location.search).has('optics');
+    localStorage.setItem('emulsion.folded', JSON.stringify(['stock', 'development', 'scanner', 'crop', 'adjust', 'curve', 'color', 'grading', 'detail', ...(optics ? [] : ['optics']), 'noise', 'lens']));
+    const recipe = { ...defaultRecipe('neutral', 'straight'), grainType: 'film' as const, grain: 100, ...(optics ? { filmStructure: 91, glowFilter: 'pro-mist' as const } : {}) };
     useApp.setState({ photos: [{ path: '/probe/g.ORF', rel: 'g.ORF', name: 'Grain test', size: 1, modified: 0, recipe, seed: 1, white: null, rating: 0, label: null, flag: null, raw: true, pair: null }], active: 0, view: 'develop' } as never);
     const host = document.createElement('div');
     host.style.cssText = 'position:fixed;inset:0 auto 0 0;width:340px;display:grid;z-index:100';

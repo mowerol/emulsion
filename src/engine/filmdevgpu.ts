@@ -9,7 +9,7 @@ import type { Gpu, Program, Target } from './gpu';
 import { SHADERS } from './shaders';
 import { componentPlan } from './optics';
 import { gaussianKernel, scatterBank, SCATTER_DEFAULTS, type ScatterParams } from './scatter';
-import { couplerSpread } from './filmdev';
+import { couplerSpread, scatterOf } from './filmdev';
 import { filmUniforms, type Film } from './film';
 
 const MAX_RADIUS = 48;
@@ -28,6 +28,12 @@ export interface FilmDevSettings {
   /** Column-major white balance, and the exposure gain: the light that exposes the film. */
   wb: number[];
   gain: number;
+  /**
+   * Film version 2 (Film structure on the light the film sees): on a stock, make the edges' change
+   * in the layers' log exposure (filmdev.ts exposedFor), and write the change from the input light
+   * rather than the light itself.
+   */
+  structure?: boolean;
 }
 
 function invert3(m: number[]): number[] {
@@ -74,43 +80,69 @@ export class FilmDevGpu {
     this.targets.clear();
   }
 
-  /** The photo's light with Film softness and Film edges, written into `out` (the source's size). */
+  /**
+   * The photo's light with Film softness and Film edges, written into `out` (the source's size);
+   * with `structure`, the change from `src` (filmdev.ts filmStructureLight minus the input).
+   */
   run(src: WebGLTexture, w: number, h: number, s: FilmDevSettings, out: Target) {
     const g = this.gpu;
     const common = { uSource: 0, uOther: 1, uThird: 2, uFilmTex: 3, uWb: s.wb, uWbInv: invert3(s.wb), uGain: s.gain };
+    const dest = s.structure ? this.target('light', w, h) : out;
+    const finish = () => {
+      if (!s.structure) return;
+      g.bind(0, dest.tex); g.bind(1, src);
+      this.prog.set({ ...common, uMode: 6 });
+      g.draw(this.prog, out, w, h);
+    };
+    // Film version 2 on a stock: darktable's order on the film's layers (filmdev.ts filmStructureLight).
+    const layers = !!s.structure && !!s.film?.stock;
     let light = src;
+    if (layers) {
+      const raw = this.target('raw', w, h);
+      g.bind3d(3, s.film!.tex);
+      g.bind(0, src);
+      this.prog.set({ ...common, ...filmUniforms(s.film!.data, 1), uMode: 7 });
+      g.draw(this.prog, raw, w, h);
+      light = raw.tex;
+    }
     if (s.softness > 0) {
-      const params: ScatterParams = { ...SCATTER_DEFAULTS, ...(s.film ? s.film.data.meta.scatter : {}), amount: s.softness, scale: s.softnessScale ?? 1 };
+      const params: ScatterParams = layers ? { ...scatterOf(s.film!.data), amount: s.softness, scale: s.softnessScale ?? 1 }
+        : { ...SCATTER_DEFAULTS, ...(s.film ? s.film.data.meta.scatter : {}), amount: s.softness, scale: s.softnessScale ?? 1 };
       const bank = scatterBank(s.pixelUm, params);
       const tmp = this.target('tmp', w, h), a = this.target('acc-a', w, h);
-      const b = s.edges > 0 ? this.target('acc-b', w, h) : out;
+      const b = s.edges > 0 || layers ? this.target('acc-b', w, h) : dest;
       // Ping-pong so the last component lands in `b`.
       let to = bank.length % 2 ? b : a, from = to === a ? b : a;
+      const input = light;
       bank.forEach((comp, i) => {
         const { uK, radius } = channelKernels(comp.sigma);
-        g.bind(0, light);
+        g.bind(0, input);
         this.prog.set({ ...common, uMode: 0, uK, uRadius: radius });
         g.draw(this.prog, tmp, w, h);
-        g.bind(0, tmp.tex); g.bind(1, from.tex); g.bind(2, light);
+        g.bind(0, tmp.tex); g.bind(1, from.tex); g.bind(2, input);
         this.prog.set({ uMode: 1, uReset: i === 0 ? 1 : 0, uScatter: s.softness, uWeight: comp.weight });
         g.draw(this.prog, to, w, h);
         [from, to] = [to, from];
       });
       light = from.tex;
-      if (s.edges <= 0) return;
+      if (s.edges <= 0 && !layers) return finish();
     }
-    if (s.edges <= 0 || !s.film) return;
-    // The coupler correction each pixel releases, then its spread.
-    const corr = this.target('corr', w, h);
+    if (!s.film || s.edges <= 0 && !layers) return finish();
+    let spread: Target | null = null;
+    if (s.edges > 0) {
+      // The coupler correction each pixel releases, then its spread.
+      const corr = this.target('corr', w, h);
+      g.bind3d(3, s.film.tex);
+      g.bind(0, light);
+      this.prog.set({ ...common, ...filmUniforms(s.film.data, 1), uMode: 2, uRaw: layers ? 1 : 0 });
+      g.draw(this.prog, corr, w, h);
+      spread = this.spread(corr, couplerSpread(s.film.data, s.pixelUm), common);
+    }
     g.bind3d(3, s.film.tex);
-    g.bind(0, light);
-    this.prog.set({ ...common, ...filmUniforms(s.film.data, 1), uMode: 2 });
-    g.draw(this.prog, corr, w, h);
-    const spread = this.spread(corr, couplerSpread(s.film.data, s.pixelUm), common);
-    g.bind3d(3, s.film.tex);
-    g.bind(0, light); g.bind(1, spread.tex);
-    this.prog.set({ ...common, ...filmUniforms(s.film.data, 1), uMode: 5, uEdges: s.edges, uStock: s.film.stock ? 1 : 0 });
-    g.draw(this.prog, out, w, h);
+    g.bind(0, light); g.bind(1, spread?.tex ?? g.blackTexture); g.bind(2, src);
+    this.prog.set({ ...common, ...filmUniforms(s.film.data, 1), uMode: 5, uEdges: s.edges, uStock: s.film.stock ? 1 : 0, uRaw: layers ? 1 : 0 });
+    g.draw(this.prog, dest, w, h);
+    finish();
   }
 
   /** The correction blurred by darktable's spread, each component on its pyramid level. */

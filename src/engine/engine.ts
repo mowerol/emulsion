@@ -50,11 +50,13 @@ import { GAMMAS, LOG_GAMMAS, clarityScale, levelSize, numLevels } from './locall
 import { amountScales, scales, regionFineScales, isRegionCoarse } from './equalizer';
 import { usmKernel, usmParams, type UsmParams } from './usm';
 import { DEFAULTS as CE, SAT_SHIFT, WHITE, colorEqLuts, pixelUvl, type ColorEqLuts, type ColorEqParams } from './colorequal';
-import { BRIGHT_RANGE, HUE_DEGREES, HUE_MAX, SAT_RANGE, type ColorAdjust } from '../film/recipe';
+import { BRIGHT_RANGE, HUE_DEGREES, HUE_MAX, SAT_RANGE, filmStructureOf, type ColorAdjust } from '../film/recipe';
 import { autoContrast, borderFor, gaussian1d, iterationsFor, kernelFor, TILE } from './capture';
 import { columnMajor, invert3 } from './color';
 import type { Mat3, Vec3 } from '../film/stocks';
 import { CURVE_RES } from '../film/curve';
+/** The straight point curve's table, (master, red, green, blue) at each step (stages/curve.glsl). */
+const IDENTITY_CURVE = Array.from({ length: CURVE_RES * 4 }, (_, i) => Math.floor(i / 4) / (CURVE_RES - 1));
 import { composedCurveTable, lookColorFor } from '../film/creative';
 import { profileSettingsFor } from '../film/looks';
 import type { Xy } from './whitebalance';
@@ -243,7 +245,10 @@ const TEXTURE_STAGE = uniformsOf('stages/texture.glsl').concat('uTextureMix');
 const BEFORE_TEXTURE_LOG = ['stages/input.glsl', 'stages/dehaze.glsl'].flatMap(uniformsOf).concat('uSharp', 'uStore', 'uDehazeKey');
 const TEXTURE_INPUT = TEXTURE_STAGE.filter(k => k !== 'uTextureMix');
 const COLOR_STAGE = uniformsOf('stages/colorequal.glsl');
-const BEFORE_CLARITY = ['stages/colorbalance.glsl', 'stages/lens.glsl', 'stages/tone.glsl', 'stages/blacks.glsl', 'stages/lut.glsl'].flatMap(uniformsOf).concat('uHalCol', 'uLutId', ...OPTICS_STAGE);
+const BEFORE_CLARITY = ['stages/colorbalance.glsl', 'stages/lens.glsl', 'stages/tone.glsl', 'stages/blacks.glsl', 'stages/lut.glsl'].flatMap(uniformsOf).concat('uFilmKey', 'uFilmAmount', 'uHalCol', 'uLutId', ...OPTICS_STAGE);
+// The light the film stage sees (Film structure's input, tap 15) after the colour stage: grey mixer,
+// colour balance, vignette and the original optics. Tone is there for its inverse (camera JPEGs).
+const BEFORE_FILM = ['stages/greymix.glsl', 'stages/colorbalance.glsl', 'stages/lens.glsl', 'stages/tone.glsl'].flatMap(uniformsOf).concat('uHalCol', ...OPTICS_STAGE);
 // uClarityScale only rescales a finished map, so it is never part of one's key.
 const CLARITY_STAGE = uniformsOf('stages/clarity.glsl').filter((n) => n !== 'uClarityScale').concat('uLl');
 const pick = (u: Uniforms, names: string[]) => JSON.stringify(names.map((n) => u[n] ?? null));
@@ -380,6 +385,8 @@ class Lane {
   lensMade: { input: WebGLTexture; key: string; out: Target } | null = null;
   /** Film softness and Film edges on the light (filmDeveloped): made from `input` for `key`; `live` leaves out exposure and white balance. */
   filmDevMade: { input: WebGLTexture; key: string; live: string; out: Target } | null = null;
+  /** Film structure (film version 2): the change it makes to the light the film sees, made from `input` for `key`; `shape` is everything but its amount, which a live drag scales. */
+  filmStructMade: { input: WebGLTexture; key: string; shape: string; amount: number; out: Target } | null = null;
   /** The retouched source: made from `input` at 1/k for `spots`; `src` is the source it stands for. */
   /** `list`: the spots it holds, in order, so a spot added after them runs on `out` alone. */
   retouchMade: { input: WebGLTexture; spots: string; list: RetouchSpot[]; removeKey: string; k: number; out: Target; src: Source } | null = null;
@@ -549,7 +556,7 @@ export class Engine {
   private teqMask: Program;
   private sampleP: Program;
   /** The point curve's lookup table, re-uploaded only when the curve changes. */
-  private curveTex: WebGLTexture | null = null;
+  private curveData: number[] | null = null;
   private curveKey = '';
   /** Look LUTs on the GPU, by LUT id; a few are kept so the stock tiles do not re-upload. */
   private lutTex: Lru<WebGLTexture>;
@@ -678,6 +685,9 @@ export class Engine {
     this.fenceWork();
   }
 
+  /** Include a presentation-only draw/copy in the same GPU backpressure as a developed frame. */
+  fencePresentation() { this.fenceWork(); }
+
   private fenceWork() {
     const g = this.gpu;
     if (this.fence) g.gl.deleteSync(this.fence);
@@ -787,6 +797,8 @@ export class Engine {
       if (this.L.noiseMade?.input === src.tex) { this.gpu.free(this.L.noiseMade.out); this.L.noiseMade = null; }
       if (this.L.dh?.input === src.tex || this.L.dhLive?.input === src.tex || this.L.dhMasked.some((d) => d.input === src.tex)) this.freeDehaze();
       if (this.L.dhAmbient?.input === src.tex) this.L.dhAmbient = null;
+      const fs = this.L.filmStructMade;
+      if (fs && [src.tex, src.denoised, this.L.noiseMade?.out.tex, this.L.profMade?.out.tex, this.L.lensMade?.out.tex, this.L.retouchMade?.out.tex].includes(fs.input)) { this.gpu.free(fs.out); this.L.filmStructMade = null; }
       const fd = this.L.filmDevMade;
       if (fd && (fd.input === src.tex || fd.input === this.L.lensMade?.out.tex || fd.input === this.L.retouchMade?.out.tex)) { this.gpu.free(fd.out); this.L.filmDevMade = null; }
       if (this.L.lensMade?.input === src.tex) { this.gpu.free(this.L.lensMade.out); this.L.lensMade = null; }
@@ -825,6 +837,7 @@ export class Engine {
     if (L.profMade) g.free(L.profMade.out);
     if (L.lensMade) g.free(L.lensMade.out);
     if (L.filmDevMade) g.free(L.filmDevMade.out);
+    if (L.filmStructMade) g.free(L.filmStructMade.out);
     if (L.retouchMade) g.free(L.retouchMade.out);
     if (L.csOut) g.free(L.csOut);
     this.freeEq();
@@ -845,7 +858,7 @@ export class Engine {
     L.stack.release();
     L.brushes.reset();
     L.objects.reset();
-    L.noiseMade = L.profMade = L.lensMade = L.filmDevMade = L.retouchMade = L.eq = L.usm = L.ce = null;
+    L.noiseMade = L.profMade = L.lensMade = L.filmDevMade = L.filmStructMade = L.retouchMade = L.eq = L.usm = L.ce = null;
     L.csOut = null;
     L.csMade = L.eqMade = L.eqPhoto = L.usmMade = L.ceMade = L.ceScene = L.ceLookMade = L.llMade = L.refineMade = null;
   }
@@ -1409,13 +1422,14 @@ export class Engine {
     const visible = visibleSource(view, frame, recipe.transform, src.w, src.h, src.fullW, src.fullH);
     const scale = pxScale(src);
     const compare = !!opts.compare;
-    const iterations = !compare && src.capture && g.float32 ? iterationsFor(recipe.captureSharpening) : 0;
+    const captured = !compare && this.captureReady(src, recipe);
+    const iterations = !compare && !captured && src.capture && g.float32 ? iterationsFor(recipe.captureSharpening) : 0;
     const lens = src.mode === InputMode.SceneLinear && src.lens?.correction ? lensSpline(src.lens.correction, src.w, src.h, recipe.lens ?? null) : null;
     const usm = usmParams(recipe.sharpen ?? 0, recipe.sharpenRadius ?? 0.5, recipe.sharpenMasking ?? 0);
     const dehazeCount = Number(recipe.dehaze !== 0) + recipe.masks.filter(m => maskActive(m) && m.dehaze !== 0).length;
     const profiled = compare ? null : this.profiledJob(src, recipe);
     const setup = {
-      denoise: profiled?.setup.scales ?? 0,
+      denoise: captured ? 0 : profiled?.setup.scales ?? 0,
       capture: iterations > 0 ? { sigma: src.capture!.radius * scale, iterations } : undefined,
       lens: lens ? { spline: lens, W: src.w, H: src.h } : null,
       dehaze: !compare && dehazeCount > 0 ? scale : null,
@@ -1453,7 +1467,7 @@ export class Engine {
     // Map work is bounded at display density; the sharp source can cover most of the photo.
     const admitted = regionWorthIt(rect, src.w, src.h);
     const area = src.w * src.h, r2 = (n: number) => Math.round(n * 100) / 100;
-    this.regionStat = { admitted, reach, margin, visibleShare: r2(visible.w * visible.h / area), share: r2(rect.w * rect.h / area), kept: !!prev, stages: { ...stages } as unknown as Record<string, number> };
+    this.regionStat = { admitted, reach, margin, visibleShare: r2(visible.w * visible.h / area), share: r2(rect.w * rect.h / area), kept: rect === prev, stages: { ...stages } as unknown as Record<string, number> };
     return admitted ? { rect, visible, reach, stages } : null;
   }
 
@@ -1771,6 +1785,7 @@ export class Engine {
     if (this.L.dh?.w === w && this.L.dh.h === h) this.freeDehaze();
     if (this.L.lensMade?.out.w === w && this.L.lensMade.out.h === h) { this.gpu.free(this.L.lensMade.out); this.L.lensMade = null; }
     if (this.L.filmDevMade?.out.w === w && this.L.filmDevMade.out.h === h) { this.gpu.free(this.L.filmDevMade.out); this.L.filmDevMade = null; }
+    if (this.L.filmStructMade?.out.w === w && this.L.filmStructMade.out.h === h) { this.gpu.free(this.L.filmStructMade.out); this.L.filmStructMade = null; }
     if (this.L.retouchMade?.out.w === w && this.L.retouchMade.out.h === h) { this.gpu.free(this.L.retouchMade.out); this.L.retouchMade = null; }
     if (this.L.csOut && this.L.csOut.w === w && this.L.csOut.h === h) {
       this.gpu.free(this.L.csOut);
@@ -2594,31 +2609,27 @@ export class Engine {
   }
 
   /**
-   * Upload the point curve as a 256x1 float texture (master, red, green, blue): the photo's own,
-   * after a saved creative profile's at its Amount.
+   * The point curve's table (master, red, green, blue at 256 steps; stages/curve.glsl reads it as
+   * uniforms): the photo's own, after a saved creative profile's at its Amount.
    */
-  private curveTexture(recipe: Recipe): WebGLTexture {
-    const gl = this.gpu.gl;
+  private curveTable(recipe: Recipe): number[] {
     const profile = profileSettingsFor(recipe)?.curve ?? null;
     const amount = recipe.lookAmount / 100;
     const key = JSON.stringify([recipe.curve, profile, amount]);
-    if (this.curveTex && key === this.curveKey) return this.curveTex;
-    if (!this.curveTex) this.curveTex = gl.createTexture()!;
-    this.gpu.scratch();
-    gl.bindTexture(gl.TEXTURE_2D, this.curveTex);
-    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, CURVE_RES, 1, 0, gl.RGBA, gl.FLOAT, composedCurveTable(recipe.curve, profile, amount));
-    this.gpu.params(false);
+    if (this.curveData && key === this.curveKey) return this.curveData;
+    const composed = composedCurveTable(recipe.curve, profile, amount);
+    const table = composed ? Array.from(composed) : IDENTITY_CURVE;
+    this.curveData = table;
     this.curveKey = key;
-    return this.curveTex;
+    return table;
   }
 
   /** A look LUT as a 3D texture (Gpu.lutTexture makes it on the scratch unit), kept by id. */
-  private lutTexture(lut: LoadedLut): WebGLTexture {
-    return this.lutTex.get(String(lut.id), () => {
+  private lutTexture(lut: LoadedLut, precise = false): WebGLTexture {
+    return this.lutTex.get(`${lut.id}:${precise}`, () => {
       if (!lut.film) return this.gpu.lutTexture(textureData(lut), lut.level, lut.eightBit);
       const t = filmTextureData(lut.film);
-      return this.gpu.lutTexture(t.data, t.size, false, t.depth);
+      return this.gpu.lutTexture(t.data, t.size, false, t.depth, precise);
     });
   }
 
@@ -2651,8 +2662,10 @@ export class Engine {
   private filmDeveloped(src: Source, recipe: Recipe | null, live: boolean): Source {
     if (!recipe || src.mode !== InputMode.SceneLinear || !this.gpu.hdr) return src;
     // Softness to 100 is darktable's scatter amount; past it, its scatter size (1× to 2×).
-    const softness = Math.min(recipe.filmSoftness ?? 0, 100) / 100, softnessScale = Math.max(1, (recipe.filmSoftness ?? 0) / 100), edges = (recipe.filmEdges ?? 0) / 100;
-    if (softness <= 0 && edges <= 0) { this.dropFilmDev(); return src; }
+    const structure = filmStructureOf(recipe);
+    const softness = Math.min(structure.softness, 100) / 100, softnessScale = Math.max(1, structure.softness / 100), edges = structure.edges / 100;
+    // Film version 2 makes Film structure on the light the film sees (prepareStructure in renderSteps).
+    if (softness <= 0 && edges <= 0 || recipe.filmVersion === 2) { this.dropFilmDev(); return src; }
     const look = lookLut(recipe);
     const filmLut = look?.film ? look : lutFor(FILM_REFERENCE);
     if (!filmLut?.film) return src;
@@ -3426,7 +3439,8 @@ export class Engine {
     // Haze removal needs 32-bit targets that filter.
     const maskTex = this.inject?.mask ?? this.L.stack.texture;
     // Made before any binding: creating a texture can disturb one (see Gpu.scratch).
-    const lutTex = look ? this.lutTexture(look) : null;
+    // Film version 2's tables are read at float32 (Gpu.lutTexture precise); version 1 keeps half floats.
+    const lutTex = look ? this.lutTexture(look, !!look.film && recipe?.filmVersion === 2) : null;
     // Haze removal needs 32-bit targets that filter.
     const photoDehaze = u.uDehazeOn === 1 && g.hdr && g.float32 && !picking;
     if (dehazeJobs.length) {
@@ -3485,7 +3499,7 @@ export class Engine {
           g.bind(15, prev?.blue?.tex ?? g.blackTexture);
           g.bind3d(LUT_UNIT, lutTex);
           this.develop.set({
-            ...u, uSrc: 0, uBlurTex: 1, uHalTex: 2, uGlowTex: 3, uTeqTex: 4, uTeqLocal: 0, uCurveTex: 5, uClarityTex: 6, uTextureTex: 8, uUsmTex: 9, uCeTex: 10, uDehazeTex: DEHAZE_UNIT, uDehazeOn: prev ? 1 : 0, uDehazeSplit: prev?.blue ? 1 : 0,
+            ...u, uSrc: 0, uBlurTex: 1, uHalTex: 2, uGlowTex: 3, uTeqTex: 4, uTeqLocal: 0, uFilmStructureTex: 5, uClarityTex: 6, uTextureTex: 8, uUsmTex: 9, uCeTex: 10, uDehazeTex: DEHAZE_UNIT, uDehazeOn: prev ? 1 : 0, uDehazeSplit: prev?.blue ? 1 : 0,
             uView: t.area ? [t.area.x / t.area.fullW, t.area.y / t.area.fullH, t.area.w / t.area.fullW, t.area.h / t.area.fullH] : [0, 0, 1, 1], ...tapGeo, uSplit: -1, uClipShow: 0, uUsmOn: 0, uUsmShowMask: 0, uCeOn: 0, uTextureOn: 0, uClarityOn: 0, uTap, uTapMask: slot, uMaskTap: -1,
           });
           g.bindArray(MASK_UNIT, maskTex);
@@ -3529,7 +3543,7 @@ export class Engine {
     // Make every texture this render needs before binding any: creating one can
     // disturb a binding (see Gpu.scratch).
     let teq: WebGLTexture = g.blackTexture;
-    const curve = u.uCurveOn === 1 && recipe ? this.curveTexture(recipe) : g.blackTexture;
+    u.uCurve = u.uCurveOn === 1 && recipe ? this.curveTable(recipe) : IDENTITY_CURVE;
     // Clarity needs float targets and at least two pyramid levels.
     // With detail before Exposure, on log lightness over ten levels (LOG_GAMMAS).
     const detailLog = u.uTextureLog === 1;
@@ -3579,7 +3593,7 @@ export class Engine {
     // A region takes halation and glow from the whole photo.
     const ownHighlights = highlights && !this.inject;
     if (ownHighlights || passes.sharpen) this.chain(src.w, src.h);
-    const teqU = { uTeqTex: 4, uTeqLocal: teqLocal ? 1 : 0, uCurveTex: 5 };
+    const teqU = { uTeqTex: 4, uTeqLocal: teqLocal ? 1 : 0, uFilmStructureTex: 5 };
 
     const ch = ownHighlights || passes.sharpen ? this.chain(src.w, src.h) : null;
     if (ch && passes.sharpen) {
@@ -3601,7 +3615,7 @@ export class Engine {
           g.bind(DEHAZE_UNIT, dehaze);
           g.bind3d(LUT_UNIT, lutTex);
           this.develop.set({
-            ...u, uSrc: 0, uBlurTex: 1, uHalTex: 2, uGlowTex: 3, uTeqTex: 4, uTeqLocal: 0, uCurveTex: 5, uClarityTex: 6, uTextureTex: 8, uUsmTex: 9, uCeTex: 10, uDehazeTex: DEHAZE_UNIT,
+            ...u, uSrc: 0, uBlurTex: 1, uHalTex: 2, uGlowTex: 3, uTeqTex: 4, uTeqLocal: 0, uFilmStructureTex: 5, uClarityTex: 6, uTextureTex: 8, uUsmTex: 9, uCeTex: 10, uDehazeTex: DEHAZE_UNIT,
             uView: [0, 0, 1, 1], ...tapGeo, uSplit: -1, uClipShow: 0, uUsmOn: 0, uUsmShowMask: 0, uCeOn: 0, uTextureOn: 0, uClarityOn: 0, uTap: 6, uMaskTap: slot,
           });
           g.bindArray(MASK_UNIT, maskTex);
@@ -3676,6 +3690,8 @@ export class Engine {
     }
 
     let usm: WebGLTexture = g.blackTexture;
+    // Film structure's change to the light the film sees (prepareStructure); unit 5.
+    let structureTex: WebGLTexture = g.blackTexture;
     let ceTex: WebGLTexture = g.blackTexture;
     let ceBlue: WebGLTexture = g.blackTexture;
     let ceMode = ceOn ? 1 : 0;
@@ -3686,7 +3702,7 @@ export class Engine {
       g.bind(3, glow);
       g.bindArray(MASK_GLOW_UNIT, maskGlow);
       g.bind(4, teq);
-      g.bind(5, curve);
+      g.bind(5, structureTex);
       g.bind(6, clarity);
       g.bind(8, texture);
       g.bind(9, usm);
@@ -3728,14 +3744,18 @@ export class Engine {
     // up to Texture's output.
     // Without masked instances the photo's map is keyed on its amount's sign only: on one side of
     // zero the filter's change is proportional to the amount (clarityScale), so a drag scales it.
+    // Film structure (film version 2) changes the light at the film stage, so every map made from the
+    // print after it (Clarity before Exposure excepted, Sharpening) is keyed on it (prepareStructure).
+    const structure = recipe?.filmVersion === 2 && src.mode === InputMode.SceneLinear && g.hdr && !opts.compare && !picking ? filmStructureOf(recipe) : null;
+    const structureKey = structure && (structure.edges > 0 || structure.softness > 0) ? `|structure:${structure.edges},${structure.softness}` : '';
     const photoClarity = passes.clarity ? recipe!.clarity : 0;
     const scalable = !!ll && passes.clarity && !maskClarity.length;
     const clarityStage = scalable ? `sign:${Math.sign(photoClarity)}` : pick(u, CLARITY_STAGE);
     const llKey = detailLog
       ? `${maskClarity.length ? sceneKey : textureKey}|log|${clarityStage}|${JSON.stringify(maskClarity)}`
-      : `${ceKey}|${pick(u, BEFORE_CLARITY)}|${clarityStage}|${JSON.stringify(maskClarity)}`;
+      : `${ceKey}|${pick(u, BEFORE_CLARITY)}|${clarityStage}|${JSON.stringify(maskClarity)}${structureKey}`;
     // Sharpening reads the print, after everything up to it, Clarity included (its amount too).
-    const usmKey = `${detailLog ? `${ceKey}|${pick(u, BEFORE_CLARITY)}|${llKey}` : llKey}|${photoClarity}|${recipe?.sharpen},${recipe?.sharpenRadius},${recipe?.sharpenMasking}|${usmScale}`;
+    const usmKey = `${detailLog ? `${ceKey}|${pick(u, BEFORE_CLARITY)}|${llKey}${structureKey}` : llKey}|${photoClarity}|${recipe?.sharpen},${recipe?.sharpenRadius},${recipe?.sharpenMasking}|${usmScale}`;
     // A live drag holds each of these maps as made before it while its own settings stay the
     // same, even though an edit before it moved (Capture One's trick: the stages after the
     // dragged one keep their change in lightness); the dragged stage's own map stays live, and
@@ -3878,6 +3898,52 @@ export class Engine {
       displayColor = L.ceDisplayDelta.tex;
     }
     let clarity: WebGLTexture = g.blackTexture;
+    // Film structure (film version 2): Film softness and Film edges on the light the film sees, after
+    // every scene adjustment, as darktable runs spektrafilm after them (filmdev.ts filmStructureLight).
+    // Tap 15 writes that light, FilmDevGpu makes the change, and the develop pass adds it before the
+    // film or profile (uFilmStructure, its scale). A live drag holds it; one of Film structure scales it.
+    const prepareStructure = function* (this: Engine): Generator<void> {
+      const L = this.L;
+      const drop = () => { if (L.filmStructMade) { g.free(L.filmStructMade.out); L.filmStructMade = null; } };
+      if (!recipe || !structure || structure.edges <= 0 && structure.softness <= 0) { drop(); return; }
+      const look = lookLut(recipe);
+      const filmLut = look?.film ? look : lutFor(FILM_REFERENCE);
+      if (!filmLut?.film) return;
+      const stock = !!look?.film;
+      const softness = Math.min(structure.softness, 100) / 100, softnessScale = Math.max(1, structure.softness / 100), edges = structure.edges / 100;
+      const amount = Math.max(softness, edges), pixelUm = pixelUmFor(Math.max(...wholeSize(src)));
+      const shape = JSON.stringify([softness / amount, edges / amount, softnessScale, filmLut.id, stock, pixelUm, src.w, src.h]);
+      const key = `${shape}|${amount}|${ceKey}|${pick(u, BEFORE_FILM)}|${detailLog ? `${llKey}|${photoClarity}` : ''}|${L.stack.generation}`;
+      const made = L.filmStructMade;
+      if (made?.input === src.tex && (made.key === key || opts.live && made.shape === shape)) {
+        if (made.key !== key) this.mapsHeld = true;
+        structureTex = made.out.tex; u.uFilmStructure = amount / made.amount;
+        return;
+      }
+      // Made before binding: creating a texture can disturb one (see Gpu.scratch).
+      const filmTex = this.lutTexture(filmLut);
+      const scene = g.target(src.w, src.h, true);
+      const out = made?.out.w === src.w && made.out.h === src.h ? made.out : g.target(src.w, src.h, true);
+      if (made && out !== made.out) g.free(made.out);
+      L.filmStructMade = null;
+      const clip = g.clip;
+      g.clip = null;
+      try {
+        bindDevelop(clarity);
+        u.uFilmStructure = 0;
+        tap(scene, 15, { uTextureOn: eqOn ? 1 : 0, uClarityOn: detailLog && (ll || previewClarity) ? 1 : 0 });
+        yield;
+        const fd = this.filmDevGpu ??= new FilmDevGpu(g);
+        fd.run(scene.tex, src.w, src.h, { pixelUm, softness, softnessScale, edges, film: { data: filmLut.film, tex: filmTex, stock }, wb: [1, 0, 0, 0, 1, 0, 0, 0, 1], gain: 1, structure: true }, out);
+        fd.release();
+      } finally {
+        g.clip = clip;
+        g.free(scene);
+      }
+      L.filmStructMade = { input: src.tex, key, shape, amount, out };
+      structureTex = out.tex; u.uFilmStructure = 1;
+    }.bind(this);
+    if (!detailLog) yield* prepareStructure();
     const previewClarity = directPreview ? preview?.clarityMap : null;
     if (previewClarity) {
       clarity = previewClarity.tex; u.uClarityScale = previewClarity.scale; u.uClarityPreview = 1; this.mapsHeld = true;
@@ -3917,6 +3983,7 @@ export class Engine {
       clarity = out.tex;
       u.uClarityScale = buildAmount === photoClarity ? 1 : clarityScale(photoClarity, buildAmount)!;
     }
+    if (detailLog) yield* prepareStructure();
     if (opts.products) {
       if (ll) {
         opts.products.clarity = this.L.clarityBoundaries;
@@ -4314,8 +4381,7 @@ export class Engine {
     if (this.retouchAsync) { this.retouchAsync.worker.terminate(); this.retouchAsync = null; }
     if (this.retouchFbo) this.gpu.gl.deleteFramebuffer(this.retouchFbo);
     this.retouchFbo = null;
-    if (this.curveTex) this.gpu.gl.deleteTexture(this.curveTex);
-    this.curveTex = null;
+    this.curveData = null;
     this.lutTex.clear();
     this.chains.clear();
     this.outs.clear();

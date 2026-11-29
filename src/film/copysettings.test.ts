@@ -5,7 +5,7 @@ import { ALL_COPY_GROUPS, COPY_GROUPS, COPY_SECTIONS, DEFAULT_COPY_GROUPS, apply
 import { FULL } from './crop';
 import { newEllipse, newMask } from './masks';
 import { newCircleSpot } from './retouch';
-import { defaultRecipe, withSettingsFrom } from './recipe';
+import { defaultRecipe, normalizeRecipe, withSettingsFrom } from './recipe';
 
 it('copies HDR processing only for the selected control, including legacy controls', () => {
   const legacy = { ...defaultRecipe(), toneVersions: undefined, highlights: -70 };
@@ -77,4 +77,14 @@ it('copies optics versions and sizes separately, including an active legacy effe
   const result = applyCopiedSettings({ recipe: from, groups: ['Halation'] }, defaultRecipe());
   expect(result).toMatchObject({ halation: 35, halationSize: 170, halationVersion: undefined, glow: 0, glowSize: 100, glowVersion: 2 });
   expect(applyCopiedSettings({ recipe: from, groups: ['Glow'] }, result)).toEqual(from);
+});
+
+it('copies Film structure with any saved Film edges/softness pair, and keeps an old selection of that group', () => {
+  const apart = normalizeRecipe({ filmEdges: 150, filmSoftness: 0 })!;
+  const target = normalizeRecipe({ filmEdges: 30, filmSoftness: 90 })!;
+  const copied = applyCopiedSettings({ recipe: apart, groups: ['Film structure'] }, defaultRecipe());
+  expect([copied.filmStructure, copied.filmEdges, copied.filmSoftness]).toEqual([75, 150, 0]);
+  const plain = applyCopiedSettings({ recipe: { ...defaultRecipe(), filmStructure: 60 }, groups: ['Film structure'] }, target);
+  expect([plain.filmStructure, plain.filmEdges, plain.filmSoftness]).toEqual([60, undefined, undefined]);
+  expect(normalizeCopyGroups(['Film edges and softness'])).toEqual(['Film structure']);
 });

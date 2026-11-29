@@ -212,8 +212,9 @@ function ColorControls({ recipe, visibleControls }: { recipe: Recipe; visibleCon
 
 /** Grain type: Film (the Boolean model) or Standard (darktable's grain). */
 function GrainType({ recipe }: { recipe: Recipe | null }) {
+  const changed = !!recipe && grainTypeOf(recipe) !== grainTypeOf(defaultRecipe(recipe.stock));
   return (
-    <div className="grain-speed">
+    <div className={`menu-row${changed ? ' changed' : ''}`}>
       <label htmlFor="grain-type">Type</label>
       <select
         id="grain-type"
@@ -233,7 +234,7 @@ function GrainType({ recipe }: { recipe: Recipe | null }) {
 const GLOW_FILTER_NAMES: Record<GlowFilter, string> = { 'black-pro-mist': 'Black Pro-Mist', 'pro-mist': 'Pro-Mist', glimmerglass: 'Glimmerglass', cinebloom: 'CineBloom' };
 function GlowFilterMenu({ recipe }: { recipe: Recipe | null }) {
   return (
-    <div className="grain-speed">
+    <div className={`menu-row${recipe && glowFilterOf(recipe) !== 'black-pro-mist' ? ' changed' : ''}`}>
       <label htmlFor="glow-filter">Glow filter</label>
       <select
         id="glow-filter"
@@ -273,8 +274,9 @@ function GrainSpeed({ recipe }: { recipe: Recipe | null }) {
   const stockIso = recipe ? STOCK[recipe.stock].iso : null;
   const isos = stockIso && !(ISOS as readonly number[]).includes(stockIso) ? [...ISOS, stockIso].sort((a, b) => a - b) : [...ISOS];
   const match = recipe && isos.includes(recipe.grainIso) ? recipe.grainIso : null;
+  const changed = !!recipe && Math.abs(recipe.grainIso - sliderDefault(SLIDER.grainIso, recipe.stock)) > 1e-9;
   return (
-    <div className="grain-speed">
+    <div className={`menu-row${changed ? ' changed' : ''}`}>
       <label htmlFor="grain-iso">Film speed</label>
       <select
         id="grain-iso"
@@ -346,7 +348,7 @@ function ConfirmButton({ label, confirm, onConfirm, disabled, menu = false }: { 
 const TAB_ICONS: Record<string, LucideIcon> = { develop: SlidersHorizontal, colour: Blend, refine: Sparkle, masks: SquareDashedMousePointer, presets: SwatchBook, metadata: Tags };
 
 /** Settings that are not edits of their own (they travel with the look). */
-const NOT_EDITS = new Set(['v', 'pack', 'stock', 'lookSnapshot', 'lookBlend', 'scannerFromLook']);
+const NOT_EDITS = new Set(['v', 'pack', 'stock', 'lookSnapshot', 'lookBlend', 'scannerFromLook', 'filmVersion']);
 /** How many of the photo's settings differ from an untouched photo. */
 export function editCount(recipe: Recipe | null): number {
   if (!recipe) return 0;
@@ -540,7 +542,8 @@ export function Panel() {
 
   if (!photo) return <aside className="panel" aria-label="Lab order" />;
 
-  const rows = (keys: readonly string[]) => <div className="sliders">{keys.map(key => SLIDER[key as SliderDef['key']]).map(d => <SliderRow key={d.key} def={d} recipe={base} raw={photo?.raw} onChange={setSlider} />)}</div>;
+  const sliderRows = (keys: readonly string[]) => keys.map(key => SLIDER[key as SliderDef['key']]).map(d => <SliderRow key={d.key} def={d} recipe={base} raw={photo?.raw} onChange={setSlider} />);
+  const rows = (keys: readonly string[]) => <div className="sliders">{sliderRows(keys)}</div>;
   const sliderGroup = (group: SliderDef['group']) => SLIDERS.filter(d => d.group === group).map(d => d.key);
   const scanner = <ScannerFinishControls recipe={base} editor={!!editing} onChange={pickScanner} />;
   const bodies: Record<string, ReactNode> = {
@@ -584,8 +587,8 @@ export function Panel() {
       {rows(sliderGroup('detail'))}
       <DetailOrderToggle />
     </Section>,
-    optics: <Section id="optics" title="Optics" onReset={resetFor(grouped ? 'refine-optics' : 'optics', 'Optics', 'optics')}>{rows(sliderGroup('optics').filter(k => k === 'halation' || k === 'halationSize'))}<GlowFilterMenu recipe={base} />{rows(sliderGroup('optics').filter(k => k !== 'halation' && k !== 'halationSize'))}</Section>,
-    grain: <Section id="grain" title="Grain" onReset={resetFor('grain', 'Grain')}><GrainType recipe={base} /><GrainSpeed recipe={base} />{grainTypeOf(base) === 'film' && <GrainFilmNote recipe={base} />}{rows(sliderGroup('grain').filter(k => sliderApplies(SLIDER[k], base)))}</Section>,
+    optics: <Section id="optics" title="Optics" onReset={resetFor(grouped ? 'refine-optics' : 'optics', 'Optics', 'optics')}><div className="sliders">{sliderRows(sliderGroup('optics').filter(k => k === 'halation' || k === 'halationSize'))}<GlowFilterMenu recipe={base} />{sliderRows(sliderGroup('optics').filter(k => k !== 'halation' && k !== 'halationSize'))}</div></Section>,
+    grain: <Section id="grain" title="Grain" onReset={resetFor('grain', 'Grain')}><div className="sliders"><GrainType recipe={base} /><GrainSpeed recipe={base} /></div>{grainTypeOf(base) === 'film' && <GrainFilmNote recipe={base} />}{rows(sliderGroup('grain').filter(k => sliderApplies(SLIDER[k], base)))}</Section>,
     noise: !editing && <Section id="noise" title="Noise reduction" onReset={resetFor('noise', 'Noise reduction')}>
       <ProfiledDenoiseControls recipe={base} raw={photo.raw} camera={photo.camera} />
       <NoiseReductionControls recipe={base} path={photo.path} raw={photo.raw} />

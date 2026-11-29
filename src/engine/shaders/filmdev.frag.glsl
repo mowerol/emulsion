@@ -18,6 +18,8 @@ uniform sampler2D uOther;
 uniform sampler2D uThird;
 // 0 scatter, across: per-channel kernel. 1 scatter, down, into the mix. 2 the coupler correction.
 // 3 a spread component's blur along uDir. 4 a spread component into the mix. 5 the result.
+// 6 the result as an offset from the input light (Film structure, film version 2). 7 the film's
+// layers' raw exposure from the light (10^e, darktable's sf_sim_expose).
 uniform int uMode;
 uniform vec3 uK[49];
 uniform int uRadius;
@@ -32,6 +34,11 @@ uniform mat3 uWbInv;
 uniform float uGain;
 uniform float uEdges;
 uniform float uStock;
+// Film version 2 on a stock: uSource holds the layers' raw exposure (mode 7, scattered by Film
+// softness), the edges' change is made in its log (sf_sim_lograw), and the light is found by
+// inverting lattice A (exposedFor) from the original light in uThird.
+uniform float uRaw;
+vec3 lograw(vec3 raw) { return log2(max(raw, vec3(0.0)) + 1e-10) * 0.3010299956639812; }
 
 vec4 fetch(sampler2D t, ivec2 p) {
   ivec2 s = textureSize(t, 0);
@@ -62,6 +69,22 @@ vec3 stockDelta(vec3 e, vec3 spatial) {
   return d;
 }
 
+// The light whose film exposure is target: lattice A inverted by Newton's method in log10 light
+// from guess (engine/filmdev.ts exposedFor).
+vec3 exposedFor(vec3 target, vec3 guess) {
+  const float h = 1e-3, LOG2_10 = 3.321928094887362;
+  vec3 l = log2(max(guess, vec3(1e-6))) / LOG2_10;
+  for (int it = 0; it < 3; it++) {
+    vec3 e0 = filmExposure(exp2(l * LOG2_10));
+    mat3 J = mat3((filmExposure(exp2((l + vec3(h, 0.0, 0.0)) * LOG2_10)) - e0) / h,
+                  (filmExposure(exp2((l + vec3(0.0, h, 0.0)) * LOG2_10)) - e0) / h,
+                  (filmExposure(exp2((l + vec3(0.0, 0.0, h)) * LOG2_10)) - e0) / h);
+    if (abs(determinant(J)) < 1e-12) break;
+    l -= inverse(J) * (e0 - target);
+  }
+  return exp2(l * LOG2_10);
+}
+
 void main() {
   ivec2 p = ivec2(gl_FragCoord.xy);
   if (uMode == 0 || uMode == 1) {
@@ -74,7 +97,7 @@ void main() {
     outColor = vec4(base + uWeight * c, original.a);
   } else if (uMode == 2) {
     vec3 x = max(uWb * fetch(uSource, p).rgb * uGain, vec3(0.0));
-    outColor = vec4(filmCorrection(filmExposure(x)), 1.0);
+    outColor = vec4(filmCorrection(uRaw > 0.5 ? lograw(fetch(uSource, p).rgb) : filmExposure(x)), 1.0);
   } else if (uMode == 3) {
     vec3 c = uKs[0] * fetch(uSource, p).rgb;
     for (int i = 1; i <= uRadius; i++) c += uKs[i] * (fetch(uSource, p + uDir * i).rgb + fetch(uSource, p - uDir * i).rgb);
@@ -83,13 +106,28 @@ void main() {
     vec3 c = uWeight * texture(uSource, vUv).rgb;
     if (uReset < 0.5) c += fetch(uOther, p).rgb;
     outColor = vec4(c, 1.0);
+  } else if (uMode == 7) {
+    vec3 x = max(uWb * fetch(uSource, p).rgb * uGain, vec3(0.0));
+    outColor = vec4(exp2(filmExposure(x) * 3.321928094887362), 1.0);
+  } else if (uMode == 6) {
+    outColor = vec4(fetch(uSource, p).rgb - fetch(uOther, p).rgb, 1.0);
   } else {
     vec4 src = fetch(uSource, p);
     vec3 x = max(uWb * src.rgb * uGain, vec3(0.0));
-    vec3 e = filmExposure(x);
-    vec3 own = filmCorrection(e), spread = fetch(uOther, p).rgb;
-    vec3 spatial = uStock > 0.5 ? received(own) - received(spread) : own - spread;
-    vec3 d = uStock > 0.5 ? stockDelta(e, spatial) : spatial;
+    vec3 e = uRaw > 0.5 ? lograw(src.rgb) : filmExposure(x);
+    vec3 d = vec3(0.0);
+    if (uEdges > 0.0) {
+      vec3 own = filmCorrection(e), spread = fetch(uOther, p).rgb;
+      vec3 spatial = uStock > 0.5 ? received(own) - received(spread) : own - spread;
+      d = uStock > 0.5 ? stockDelta(e, spatial) : spatial;
+    }
+    if (uRaw > 0.5) {
+      vec4 o = fetch(uThird, p);
+      vec3 orig = max(uWb * o.rgb * uGain, vec3(0.0)), target = e + uEdges * d;
+      vec3 moved = exposedFor(target, orig * exp2((target - filmExposure(orig)) * 3.321928094887362));
+      outColor = vec4(uWbInv * moved / uGain, o.a);
+      return;
+    }
     vec3 moved = x * exp2(uEdges * d * 3.321928094887362);
     outColor = vec4(uWbInv * moved / uGain, src.a);
   }

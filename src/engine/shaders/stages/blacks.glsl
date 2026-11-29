@@ -6,7 +6,8 @@
 // instead of from RawTherapee's 65536-entry table, with the same clamps (gain held below one
 // 16-bit step, exactly 1 at and above white). Shadow compression is upstream's default 50.
 // Deviation agreed with Oli (2026-11-25): it runs on Emulsion's linear print (white at 1),
-// after the neutral sigmoid, not before RawTherapee's own tone curve.
+// after the neutral sigmoid or on a Spectral Film stock's print (2026-11-28, stages/film.glsl),
+// not before RawTherapee's own tone curve.
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // Blacks: RawTherapee's Exposure Black on the print, one gain from luminance (colours kept).

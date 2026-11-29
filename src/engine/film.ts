@@ -5,15 +5,22 @@
 // here per pixel is darktable's split of development, from sf_sim_develop_corr and
 // sf_sim_develop (the coupler correction and the curve lookup, interp_curve_uniform_f), between
 // the two lattices. Film modeling powered by spektrafilm, GPLv3, © Andrea Volpato.
+// Film version 2 (Recipe.filmVersion) reads the stocks listed in film/looks.ts FILM_V2_TABLES from
+// public/looks/film/v2 (slide scans with automatic levels, denser Vision3 tables), at float32.
 // Mirrors stages/film.glsl. Plan: docs/plans/film-stage.md.
-// Deviations (agreed with Oli): baked lattices instead of darktable's live tables (grid error under
-// one 8-bit step); the input is Emulsion's linear Rec.2020 with a D65 white through the engine's
+// Deviations (agreed with Oli): baked lattices instead of darktable's live tables (grid error within
+// the measured image tolerance; tools/spektrabake/README.md); the input is Emulsion's linear Rec.2020 with a D65 white through the engine's
 // own Rec.2020 setters, not darktable's D50-adapted working profile; each pixel's couplers act on
 // itself here, as spektrafilm's LUT mode does, and their spread is Film edges (engine/filmdev.ts).
 // A slide (`scan`) is scanned directly: lattice B maps film density to the scan.
+// Emulsion's positive Whites (its print stretch, adaptivetone.ts) and Blacks (blacks.ts, RawTherapee's
+// Exposure Black) act on the stock's finished print, as they do on the camera profile's; spektrafilm
+// has no such controls (agreed with Oli, 2026-11-28).
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import type { Vec3 } from '../film/stocks';
+import { blacksPrint } from './blacks';
+import { adaptiveWhiteValue } from './adaptivetone';
 
 /** What a .film file's JSON holds (tools/spektrabake/main.c cmd_bake). */
 export interface FilmMeta {
@@ -171,6 +178,18 @@ export function filmDevelop(f: FilmData, e: Vec3, corr: Vec3): Vec3 {
 export function filmPrint(f: FilmData, x: Vec3): Vec3 {
   const e = filmExposure(f, x);
   return filmDevelop(f, e, filmCorrection(f, e));
+}
+
+/**
+ * stages/film.glsl blendFilmPrint: positive Whites' stretch (`white`, the transform's uToneWhite; 1
+ * when off), then Blacks (processing 3, slider amount; 0 when off) on the stock's print, as
+ * stageToneProfile orders them; Amount then blends it with the camera profile's print, which
+ * carries its own.
+ */
+export function filmPrintBlend(profile: Vec3, film: Vec3, amount: number, { blacks, white }: { blacks: number; white: number }): Vec3 {
+  const stretched = white > 1 ? film.map(v => adaptiveWhiteValue(v, white)) as Vec3 : film;
+  const f = blacks === 0 ? stretched : blacksPrint(stretched, blacks);
+  return amount >= 1 ? f : profile.map((v, k) => v + amount * (f[k] - v)) as Vec3;
 }
 
 /** The stage's uniforms (stages/film.glsl). */

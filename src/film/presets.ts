@@ -3,7 +3,7 @@ import { defaultRecipe, normalizeRecipe, type Recipe } from './recipe';
 import { copyToneVersions } from '../engine/adaptivetone';
 
 export const PRESET_GROUPS = {
-  Treatment: ['lookEnabled', 'stock', 'pack', 'lookAmount', 'lookBlend', 'lookSnapshot'],
+  Treatment: ['filmVersion', 'lookEnabled', 'stock', 'pack', 'lookAmount', 'lookBlend', 'lookSnapshot'],
   Exposure: ['exposure'],
   'White balance': ['wb'],
   Tone: ['contrast', 'toneCharacter', 'highlights', 'shadows', 'whites', 'blacks', 'toneVersions'],
@@ -11,7 +11,7 @@ export const PRESET_GROUPS = {
   Colour: ['vibrance', 'saturation', 'color'],
   'Colour Grading': ['grading'],
   Detail: ['noiseReduction', 'profiledDenoise', 'texture', 'clarity', 'dehaze', 'dehazeDistance', 'captureSharpening', 'sharpen', 'sharpenRadius', 'sharpenMasking'],
-  Effects: ['halation', 'halationSize', 'halationVersion', 'glow', 'glowSize', 'glowVersion', 'glowFilter', 'filmEdges', 'filmSoftness', 'vignette'],
+  Effects: ['halation', 'halationSize', 'halationVersion', 'glow', 'glowSize', 'glowVersion', 'glowFilter', 'filmStructure', 'filmEdges', 'filmSoftness', 'vignette'],
   Grain: ['push', 'grainType', 'grain', 'grainIso', 'grainMidtones', 'grainSoftness'],
   'Film options': ['scanner', 'scannerFromLook'],
 } as const satisfies Record<string, readonly (keyof Recipe)[]>;

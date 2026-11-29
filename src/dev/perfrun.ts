@@ -9,7 +9,7 @@
 // input handlers took. Per click: time to the next painted frame, and to the photo settling.
 import { logToTerminal, writeJpeg } from '../backend/api';
 import { Engine, InputMode } from '../engine/engine';
-import { defaultRecipe, type Recipe } from '../film/recipe';
+import { defaultRecipe, normalizeRecipe, type Recipe } from '../film/recipe';
 import { activePhoto, editActive, endLookEdit, importFolderPhotos, startLookEdit, useApp } from '../library/store';
 import { photoId } from '../library/copies';
 import { setWorkspace, type ControlGroupId } from '../ui/workspace';
@@ -679,6 +679,13 @@ export async function run(which: string) {
         frames: frames.map(f => ({ srcW: f.srcW, start: Math.round(f.start - (openingAt ?? 0)), done: Math.round(f.done - (openingAt ?? 0)), detail: f.detail, resolution: f.resolution, pending: f.pending })) };
     }
     cancelOpening();
+    // Optional saved settings for reproducing a particular photo's processing cost.
+    // Only the isolated performance app loads this driver; originals are never edited.
+    if (import.meta.env.VITE_PERF_RECIPE) {
+      const recipe = normalizeRecipe(JSON.parse(import.meta.env.VITE_PERF_RECIPE));
+      if (!recipe) throw Error('VITE_PERF_RECIPE is not a recipe');
+      editActive(() => recipe);
+    }
     await settle(1500, 30000);
     const canvas = document.querySelector('.main canvas, canvas') as HTMLCanvasElement | null;
     out.canvas = canvas ? `${canvas.width}x${canvas.height}` : null;
@@ -790,6 +797,18 @@ export async function run(which: string) {
       setSliders({ texture: 0 });
       out.dehaze = await sliderDrag('dehaze', 'refine');
       setSliders({ dehaze: 0 });
+    }
+    if (only.includes('filmstructure')) {
+      // Film structure follows the scene adjustments before the film: drags before it (Exposure,
+      // Highlights, Saturation) and of it, at Fit and at 100%, with the saved recipe.
+      const set = async () => ({ exposure: await sliderDrag('exposure', 'develop'), highlights: await sliderDrag('highlights', 'develop'),
+        saturation: await sliderDrag('saturation', 'develop'), filmStructure: await sliderDrag('filmStructure', 'refine') });
+      out.filmStructureFit = await set();
+      await click(key('z'));
+      const z0 = performance.now(), fullW = useApp.getState().developSize!.W;
+      while (lastSrcW !== fullW && performance.now() - z0 < 60000) await wait(50);
+      await settle(1000, 60000);
+      out.filmStructure100 = await set();
     }
     if (only.includes('denoise')) {
       // denoise (profiled): its own sliders, then Exposure with it on (cached, so no rebuild).
@@ -986,7 +1005,8 @@ export async function run(which: string) {
         firstRenderCpuMs: sharp ? Math.round(sharp.cpu) : null,
         firstFrameMs: sharp ? Math.round(sharp.done - sharp.start) : null,
         preparation: sharp?.preparation,
-        captureCache: sharp?.captureCache, memory: sharp?.memory,
+        captureCache: sharp?.captureCache, memory: sharp?.memory, region: sharp?.region,
+        frames: frames.filter(f => f.done >= z0).map(f => ({ at: Math.round(f.done - z0), resolution: f.resolution, detail: f.detail, preparation: f.preparation, denoise: f.denoise, pending: f.pending, region: f.region })),
         uploadCpuMs: perfClient?.uploadCpuMs?.get(fullW) ?? uploads.find(u => u.width === fullW)?.cpuMs ?? null,
         uploadChunkMaxMs: perfClient?.uploadChunkMaxMs?.get(fullW) ?? null,
         screenGapMax: gaps.length ? Math.round(Math.max(...gaps)) : null };
@@ -1277,6 +1297,45 @@ export async function run(which: string) {
         }
       }
     }
+    if (only.includes('pan100')) {
+      // Real zoom/pan handlers, with the saved recipe, and exact GPU-complete frames.
+      await click(key('z'));
+      const started = performance.now(), fullW = useApp.getState().developSize!.W;
+      while (!frames.some(f => f.srcW === fullW && f.detail && f.done) && performance.now() - started < 60000) await wait(20);
+      await settle(700, 60000);
+      out.captureBeforePan = await perfClient!.captureState();
+      const canvas = document.querySelector('.main canvas')!, b = canvas.getBoundingClientRect();
+      const samples = [];
+      for (const [name, dx, count] of [['small', 1, 12], ['medium', 5, 20], ['large', 10, 30], ['return', -10, 30], ['held-drag', -5, 30], ['held-return', 5, 30]] as const) {
+        await focusWindow();
+        let interrupted = false;
+        const lostFocus = () => { interrupted = true; };
+        window.addEventListener('blur', lostFocus);
+        frames = []; rafLoop();
+        const heldPan = name.startsWith('held-');
+        if (heldPan) perfClient!.pointer(true);
+        const t0 = performance.now();
+        for (let i = 0; i < count; i++) {
+          canvas.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true,
+            clientX: b.left+b.width/2, clientY: b.top+b.height/2, deltaX: dx, deltaY: 0 }));
+          await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+        }
+        const released = performance.now();
+        if (heldPan) perfClient!.pointer(false);
+        let exact: Frame | undefined;
+        while (!(exact = frames.find(f => f.start >= released && f.detail && f.done)) && performance.now()-released < 30000) await wait(10);
+        if (!exact) throw Error('Pan never reached exact detail: ' + name);
+        window.removeEventListener('blur', lostFocus);
+        const gaps = rafStop();
+        samples.push({ name, valid: !interrupted, screenGapMax: Math.round(Math.max(0,...gaps)), dx: dx*count, durationMs: Math.round(released-t0), sharpMs: Math.round(exact.done-released),
+          motionFps: Math.round(frames.filter(f => f.done && f.done <= released).length * 1000 / (released-t0)),
+          preparation: exact.preparation, captureCache: exact.captureCache, memory: exact.memory,
+          frames: frames.map(f => ({ at: Math.round(f.done-t0), detail: f.detail, pending: f.pending, region: f.region, preparation: f.preparation })) });
+        await settle(300, 30000);
+      }
+      out.panDetail = samples;
+    }
+
     if (want('zooms')) {
       // Oli, 2026-11-03: 60 fps at every zoom, not just 100%. The six sliders he uses, each with
       // Texture 40, Dehaze 30 and Clarity 30 on, at 50% (the preview at shown size), 100% and 200%

@@ -7,6 +7,10 @@
 // same dev shell: the controls bar is judged on production React (Oli, 2026-11-10).
 // PACKAGED=1 uses the release binary with embedded assets and release CSP; PACKAGED=debug
 // uses a debug binary with the same asset origin/policy. PERF_BINARY reuses a built driver.
+// VITE_PERF_RECIPE=<recipe JSON> applies saved settings on the scratch photo before timing;
+// `zoomdetail` reports time to resolution, final detail, and each preparation frame.
+// `pan100` checks exact settling after small/large pans; PERF_KEEP_FOCUS=1 keeps its window visible.
+// `filmstructure` drags Exposure, Highlights, Saturation and Film structure at Fit and at 100%.
 // Timings use a separate app identifier so test imports never enter the user's catalog.
 // CATALOG=real first copies the user's library catalog into that identifier's folder (CATALOG=<file>
 // copies another library.db, CATALOG=empty removes it); otherwise the last run's is used. An empty
@@ -95,6 +99,12 @@ function report(r) {
   if (opened) console.log(`${opened.sharpMs != null && opened.sharpMs <= openBudget ? 'PASS' : 'FAIL'} initialOpen: ${opened.sharpMs ?? 'timed out'} ms to sharp Fit (budget ${openBudget} ms)`);
   let bad = opened && (opened.sharpMs == null || opened.sharpMs > openBudget) ? 1 : 0;
   bad += detail && (detail.sharpMs == null || detail.sharpMs > sharpBudget) ? 1 : 0;
+  const panBudget = Number(process.env.PERF_PAN_MS ?? 500);
+  for (const pan of r.panDetail ?? []) {
+    const ok = pan.valid !== false && pan.sharpMs != null && pan.sharpMs <= panBudget;
+    if (!ok) bad++;
+    console.log(`${ok ? 'PASS' : 'FAIL'} pan ${pan.name}${pan.valid === false ? ' (window lost focus)' : ''}: ${pan.sharpMs ?? 'timed out'} ms to sharp detail (budget ${panBudget} ms), ${pan.motionFps ?? '?'} fps during motion`);
+  }
   for (const stop of r.zoomStops ?? []) {
     const ok = stop.valid && stop.sharpMs != null && stop.sharpMs <= sharpBudget;
     if (!ok) bad++;
@@ -120,9 +130,11 @@ function report(r) {
   return bad ? 1 : 0;
 }
 let done = false;
+let focusTimer;
 const finish = (code) => {
   if (done) return;
   done = true;
+  clearInterval(focusTimer);
   try { process.kill(-child.pid, 'SIGTERM'); } catch { /* gone */ }
   setTimeout(() => process.exit(code), 500);
 };
@@ -155,6 +167,8 @@ const scan = (chunk) => {
     if (m) { clearTimeout(timer); finish(report(JSON.parse(m[1]))); }
   }
 };
+// Opt in for unattended visible-window measurements; macOS suspends covered webviews.
+if (process.env.PERF_KEEP_FOCUS === '1') focusTimer = setInterval(focus, 750);
 child.stdout.on('data', scan);
 child.stderr.on('data', scan);
 child.on('exit', (code) => { if (!done) { console.log(`FAIL: app exited ${code}\n${log.slice(-3000)}`); finish(1); } });

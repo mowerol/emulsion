@@ -58,6 +58,8 @@ uniform vec3 uOutside;
 // masked Clarity instance's, after the instances before it, with the mask's value in .g;
 // 14, the colour equalizer's RGB change for a live regional stand-in.
 uniform float uTap;
+uniform float uFilmStructure;
+uniform sampler2D uFilmStructureTex;
 // Tap 1 also writes the print it measured (Clarity's input) here, when a second target is bound.
 layout(location = 1) out vec4 outPrint;
 uniform float uTapMask;
@@ -163,7 +165,7 @@ void main() {
     outColor = ceAnalyse(x);
     return;
   }
-  if (uTap > 13.5) {
+  if (uTap > 13.5 && uTap < 14.5) {
     // Live colour stand-in: the effect's change, not the preview's finished pixels.
     outColor = vec4(stageColorEqual(x, ruv) - x, 1.0);
     return;
@@ -177,6 +179,10 @@ void main() {
   x = stageLens(x, uv);
   x = stageOptics(x, uv);
   x = stageClarityLog(x, ruv);
+  // Film structure (film version 2): tap 15 is the light the film sees, from which the engine makes
+  // Film softness and Film edges' change to it (engine/filmdevgpu.ts); uFilmStructure scales it.
+  if (uTap > 14.5) { outColor = vec4(x, 1.0); return; }
+  if (uFilmStructure > 0.0) x = max(x + uFilmStructure * texture(uFilmStructureTex, ruv).rgb, vec3(0.0));
   // The neutral curve renders the print, then the optional look applies to it; a film stock
   // renders the print itself from scene light instead (stages/film.glsl).
   vec3 e = uFilmOn > 0.5 ? stageFilmPrint(x) : stageToneProfile(x);
