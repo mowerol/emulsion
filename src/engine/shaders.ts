@@ -25,6 +25,7 @@ import blacks from './shaders/stages/blacks.glsl?raw';
 import toneeqmask from './shaders/toneeqmask.frag.glsl?raw';
 import toneanalysis from './shaders/toneanalysis.frag.glsl?raw';
 import scanauto from './shaders/scanauto.frag.glsl?raw';
+import hypertone from './shaders/hypertone.frag.glsl?raw';
 import sample from './shaders/sample.frag.glsl?raw';
 import lenscorrect from './shaders/lenscorrect.frag.glsl?raw';
 import lens from './shaders/stages/lens.glsl?raw';
@@ -103,6 +104,7 @@ export const SHADERS = {
   toneeqmask: assemble(toneeqmask, SHADER_FILES),
   toneanalysis: assemble(toneanalysis, SHADER_FILES),
   scanauto: assemble(scanauto, SHADER_FILES),
+  hypertone: assemble(hypertone, SHADER_FILES),
   sample: assemble(sample, SHADER_FILES),
   blur,
   down,

@@ -187,15 +187,15 @@ export function filmLatticeB(f: FilmData, density: Vec3): Vec3 {
  * sf_sim_develop with a correction, then print and scan (LUT B): the sRGB-encoded Rec.2020 print.
  * A scanned film's LUT B gives the balanced density, finished here with Auto levels' `levels`.
  */
-export function filmDevelop(f: FilmData, e: Vec3, corr: Vec3, levels: ScanLevels = LEVELS_OFF): Vec3 {
+export function filmDevelop(f: FilmData, e: Vec3, corr: Vec3, levels: ScanLevels = LEVELS_OFF, shift = 0): Vec3 {
   const b = filmLatticeB(f, filmDensity(f, e, corr));
-  return f.scan ? scanFinish(f.scan, b, levels).map(scanEncode) as Vec3 : b;
+  return f.scan ? scanFinish(f.scan, b, levels, shift).map(scanEncode) as Vec3 : b;
 }
 
 /** The Film stage on one pixel, couplers per pixel: scene light to the print. */
-export function filmPrint(f: FilmData, x: Vec3, levels: ScanLevels = LEVELS_OFF): Vec3 {
+export function filmPrint(f: FilmData, x: Vec3, levels: ScanLevels = LEVELS_OFF, shift = 0): Vec3 {
   const e = filmExposure(f, x);
-  return filmDevelop(f, e, filmCorrection(f, e), levels);
+  return filmDevelop(f, e, filmCorrection(f, e), levels, shift);
 }
 
 /**

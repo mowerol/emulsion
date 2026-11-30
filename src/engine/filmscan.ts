@@ -171,16 +171,16 @@ export function scanDensity(scan: FilmScanData, t: Vec3): Vec3 {
 }
 
 /**
- * The scan from the balanced density, linear Rec.2020: Auto levels (a·d + b), negadoctor on the
- * balanced transmittance dmin·10^-d (whose log density is -d), then the matrix. Mirrors
- * stages/filmcore.glsl scanFinish.
+ * The scan from the balanced density, linear Rec.2020: Auto levels (a·d + b), Hypertone's `shift`
+ * (engine/hypertone.ts, the same for every channel), negadoctor on the balanced transmittance
+ * dmin·10^-d (whose log density is -d), then the matrix. Mirrors stages/filmcore.glsl scanFinish.
  */
-export function scanFinish(f: ScanFinish, density: Vec3, levels: ScanLevels = LEVELS_OFF): Vec3 {
+export function scanFinish(f: ScanFinish, density: Vec3, levels: ScanLevels = LEVELS_OFF, shift = 0): Vec3 {
   const p = f.negadoctor, m = f.matrix;
   const black = -p.exposure * (1 + p.black), comp = 1 - p.softClip;
   const v: Vec3 = [0, 0, 0];
   for (let c = 0; c < 3; c++) {
-    const d = levels.a[c] * density[c] + levels.b[c];
+    const d = levels.a[c] * density[c] + levels.b[c] + shift;
     const corrected = (p.wbHigh[c] / p.dmax) * -d + p.wbHigh[c] * p.offset * p.wbLow[c];
     const print = Math.max(-(p.exposure * 10 ** corrected + black), 0);
     const g = print ** p.gamma;

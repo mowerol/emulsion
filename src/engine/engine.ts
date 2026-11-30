@@ -46,7 +46,9 @@ import { MASK_SIGMA } from './toneequalizer';
 import { adaptiveToneTransform, type ToneAnalysis } from './adaptivetone';
 import { AdaptiveToneGpu } from './adaptivetonegpu';
 import { ScanAutoGpu } from './scanautogpu';
-import { scanUniforms, type ScanLevels } from './filmscan';
+import { HypertoneGpu } from './hypertonegpu';
+import { hypertoneAlpha, hypertoneMapSize, hypertoneUniforms, hypertoneY0 } from './hypertone';
+import { LEVELS_OFF, scanUniforms, type ScanLevels } from './filmscan';
 import { ANALYSIS_MAX, SQRT_EPS, ambientLight, minTransmission, windows } from './dehaze';
 import { GAMMAS, LOG_GAMMAS, clarityScale, levelSize, numLevels } from './locallaplacian';
 import { amountScales, scales, regionFineScales, isRegionCoarse } from './equalizer';
@@ -269,6 +271,8 @@ interface Products {
   toneAnalysis?: ToneAnalysis;
   /** Auto levels on a scanned film, measured on the whole photo (engine/scanautogpu.ts). */
   scanLevels?: ScanLevels;
+  /** Hypertone's blurred luminance of the whole photo (engine/hypertonegpu.ts). */
+  hypertoneMap?: WebGLTexture;
   maskedAmbient?: Map<number, { A0: [number, number, number]; distanceMax: number }>;
   mask?: WebGLTexture;
   texture?: Map<number, { target: Target; source: Source }>;
@@ -392,6 +396,14 @@ class Lane {
   filmDevMade: { input: WebGLTexture; key: string; live: string; out: Target } | null = null;
   /** Film structure (film version 2): the change it makes to the light the film sees, made from `input` for `key`; `shape` is everything but its amount, which a live drag scales. */
   filmStructMade: { input: WebGLTexture; key: string; shape: string; amount: number; out: Target } | null = null;
+  /** Hypertone's map of the whole photo, made from `input` for `key` (engine/hypertonegpu.ts). */
+  hypertoneMade: { input: WebGLTexture; key: string; out: Target } | null = null;
+  /** The map's light and blur targets, kept between frames: a drag remakes the map on each. */
+  hypertoneScratch: { light: Target; tmp: Target } | null = null;
+  /** Unit 5's texture when Film structure is off and Hypertone is on: .rgb 0, Hypertone in alpha. */
+  hypertoneOnly: Target | null = null;
+  /** What unit 5's alpha holds: written into `into` from `map` (alongside Film structure's `struct`) for `key`. */
+  hypertoneWritten: { into: Target; map: unknown; struct: unknown; key: string } | null = null;
   /** The retouched source: made from `input` at 1/k for `spots`; `src` is the source it stands for. */
   /** `list`: the spots it holds, in order, so a spot added after them runs on `out` alone. */
   retouchMade: { input: WebGLTexture; spots: string; list: RetouchSpot[]; removeKey: string; k: number; out: Target; src: Source } | null = null;
@@ -484,6 +496,10 @@ export class Engine {
   /** Auto levels' prescan (scanauto.frag.glsl), compiled when first used. */
   private scanAutoP: Program | null = null;
   private scanAutoProgram = () => this.scanAutoP ??= this.gpu.program(SHADERS.vertex, SHADERS.scanauto);
+  /** Hypertone's map (hypertone.frag.glsl), compiled when first used. */
+  private hypertoneP: Program | null = null;
+  private hypertoneProgram = () => this.hypertoneP ??= this.gpu.program(SHADERS.vertex, SHADERS.hypertone);
+  hypertoneGpu: HypertoneGpu | null = null;
   private regionProductsSource: WebGLTexture | null = null;
   private regionP: Program;
   private viewSourceP: Program;
@@ -846,6 +862,10 @@ export class Engine {
     if (L.lensMade) g.free(L.lensMade.out);
     if (L.filmDevMade) g.free(L.filmDevMade.out);
     if (L.filmStructMade) g.free(L.filmStructMade.out);
+    if (L.hypertoneMade) g.free(L.hypertoneMade.out);
+    if (L.hypertoneOnly) g.free(L.hypertoneOnly);
+    if (L.hypertoneScratch) { g.free(L.hypertoneScratch.light); g.free(L.hypertoneScratch.tmp); }
+    L.hypertoneMade = L.hypertoneOnly = L.hypertoneWritten = L.hypertoneScratch = null;
     if (L.retouchMade) g.free(L.retouchMade.out);
     if (L.csOut) g.free(L.csOut);
     this.freeEq();
@@ -3454,11 +3474,18 @@ export class Engine {
     const lutTex = look ? this.lutTexture(look, !!look.film && (recipe?.filmVersion === 2 || !!look.film.scan)) : null;
     // Auto levels on a scanned film: the whole photo's prescan, as the camera exposed it, levels the
     // negative before the inversion (engine/scanauto.ts); a region render takes the whole photo's.
+    let scanLevels: ScanLevels = LEVELS_OFF;
     if (look?.film?.scan && lutTex && recipe?.scanAuto && !opts.compare) {
       const levels = this.inject?.scanLevels ?? (this.L.scanAuto ??= new ScanAutoGpu(g, this.scanAutoProgram)).analyze(src.tex, u, look.film, look.id, lutTex);
       Object.assign(u, scanUniforms(look.film.scan, levels));
-      if (opts.products) opts.products.scanLevels = { a: levels.a, b: levels.b };
+      scanLevels = { a: levels.a, b: levels.b };
+      if (opts.products) opts.products.scanLevels = scanLevels;
     }
+    // Hypertone on a scanned film (engine/hypertone.ts): the blurred luminance of the levelled
+    // density compresses large areas around Y0; its map is made with Film structure's (prepareHypertone).
+    const hypertone = look?.film?.scan && lutTex && (recipe?.scanHypertone ?? 0) > 0 && src.mode === InputMode.SceneLinear && g.hdr && g.float32 && !opts.compare && !picking
+      ? { film: look.film, id: look.id, tex: lutTex, amount: recipe!.scanHypertone!, y0: hypertoneY0(look.film, scanLevels) } : null;
+    Object.assign(u, hypertone ? hypertoneUniforms(look!.film!.scan!, hypertoneAlpha(hypertone.amount)) : { uScanHtGain: [0, 0, 0] }, { uScanHtOn: hypertone ? 1 : 0 });
     // Haze removal needs 32-bit targets that filter.
     const photoDehaze = u.uDehazeOn === 1 && g.hdr && g.float32 && !picking;
     if (dehazeJobs.length) {
@@ -3701,10 +3728,13 @@ export class Engine {
       }) ?? g.blackArray;
     }
     g.bindArray(MASK_GLOW_UNIT, maskGlow);
+    // A region render's pass over the whole photo that needs nothing past these products, except
+    // Hypertone's map, which it makes (prepareHypertone) without Film structure or the rest.
+    const productsOnly = !!opts.products && !passes.clarity && !passes.texture && !maskClarity.length && !maskTexture.length && !colorDraft && !(opts.live && passes.usm);
     if (opts.products) {
       Object.assign(opts.products, { toneAnalysis, teq: teqLocal ? teq : undefined, hal, glow, maskGlow, mask: maskTex, ambient: photoDehaze ? this.dehazeAmbient(src, u) : null });
       opts.products.maskedAmbient = new Map(dehazeMasked.flatMap((m, i) => this.L.dhMasked[i]?.ambient ? [[m.slot, this.L.dhMasked[i].ambient!] as const] : []));
-      if (!passes.clarity && !passes.texture && !maskClarity.length && !maskTexture.length && !colorDraft && !(opts.live && passes.usm)) return;
+      if (productsOnly && !hypertone) return;
     }
 
     let usm: WebGLTexture = g.blackTexture;
@@ -3765,7 +3795,8 @@ export class Engine {
     // Film structure (film version 2) changes the light at the film stage, so every map made from the
     // print after it (Clarity before Exposure excepted, Sharpening) is keyed on it (prepareStructure).
     const structure = recipe?.filmVersion === 2 && src.mode === InputMode.SceneLinear && g.hdr && !opts.compare && !picking ? filmStructureOf(recipe) : null;
-    const structureKey = structure && (structure.edges > 0 || structure.softness > 0) ? `|structure:${structure.edges},${structure.softness}` : '';
+    const structureKey = (structure && (structure.edges > 0 || structure.softness > 0) ? `|structure:${structure.edges},${structure.softness}` : '')
+      + (hypertone ? `|hypertone:${hypertone.amount},${JSON.stringify(scanLevels)}` : '');
     const photoClarity = passes.clarity ? recipe!.clarity : 0;
     const scalable = !!ll && passes.clarity && !maskClarity.length;
     const clarityStage = scalable ? `sign:${Math.sign(photoClarity)}` : pick(u, CLARITY_STAGE);
@@ -3834,7 +3865,7 @@ export class Engine {
         opts.products.texture = this.L.textureBoundaries;
         opts.products.textureMap = texture;
       }
-      if (!passes.clarity && !maskClarity.length && !colorDraft && !(opts.live && passes.usm)) return;
+      if (!passes.clarity && !maskClarity.length && !colorDraft && !(opts.live && passes.usm) && !hypertone) return;
     }
     if (opts.warm === 'texture' || opts.prepare === 'texture') return;
     // Whether Clarity's map is reused (held or scaled) rather than made: decided before the colour
@@ -3961,7 +3992,86 @@ export class Engine {
       L.filmStructMade = { input: src.tex, key, shape, amount, out };
       structureTex = out.tex; u.uFilmStructure = 1;
     }.bind(this);
-    if (!detailLog) yield* prepareStructure();
+    // Hypertone (engine/hypertonegpu.ts): the whole photo's blurred luminance of the scanned film,
+    // made from tap 15 (the light the film sees) at the map's size, or taken from the whole
+    // photo's render in a region render; written less Y0 into unit 5's alpha, beside Film
+    // structure's change or into a texture of its own.
+    const prepareHypertone = function* (this: Engine): Generator<void> {
+      const L = this.L;
+      if (!hypertone) {
+        if (L.hypertoneOnly) { g.free(L.hypertoneOnly); L.hypertoneOnly = null; }
+        if (L.hypertoneScratch) { g.free(L.hypertoneScratch.light); g.free(L.hypertoneScratch.tmp); L.hypertoneScratch = null; }
+        L.hypertoneWritten = null;
+        return;
+      }
+      let map = this.inject?.hypertoneMap;
+      // What the map is, for knowing when to write it again: the made map's record (remade into the
+      // same target, it's a new record) or the whole photo's texture.
+      let mapRef: unknown = map;
+      if (!map) {
+        const key = `${hypertone.id}|${JSON.stringify(scanLevels)}|${ceKey}|${pick(u, BEFORE_FILM)}|${detailLog ? `${llKey}|${photoClarity}` : ''}|${L.stack.generation}`;
+        const made = L.hypertoneMade;
+        if (made?.input === src.tex && made.key === key) { map = made.out.tex; mapRef = made; }
+        else {
+          const [mw, mh] = hypertoneMapSize(src.w, src.h);
+          // Made before binding: creating a texture can disturb one (see Gpu.scratch).
+          let scratch = L.hypertoneScratch;
+          if (scratch?.light.w !== mw || scratch.light.h !== mh) {
+            if (scratch) { g.free(scratch.light); g.free(scratch.tmp); }
+            scratch = L.hypertoneScratch = { light: g.target(mw, mh, true), tmp: g.target(mw, mh, true, true, true) };
+          }
+          const { light, tmp } = scratch;
+          const out = made?.out.w === mw && made.out.h === mh ? made.out : g.target(mw, mh, true, true, true);
+          if (made && out !== made.out) g.free(made.out);
+          L.hypertoneMade = null;
+          const clip = g.clip;
+          g.clip = null;
+          try {
+            bindDevelop(clarity);
+            // No yield: the map is small enough to make within the frame.
+            tap(light, 15, { uTextureOn: eqOn ? 1 : 0, uClarityOn: detailLog && (ll || previewClarity) ? 1 : 0 });
+            (this.hypertoneGpu ??= new HypertoneGpu(g, this.hypertoneProgram)).map(light, out, tmp, hypertone.film, hypertone.tex, scanLevels);
+          } finally {
+            g.clip = clip;
+          }
+          L.hypertoneMade = mapRef = { input: src.tex, key, out };
+          map = out.tex;
+        }
+      }
+      if (opts.products) opts.products.hypertoneMap = map;
+      if (productsOnly) return;
+      // Unit 5: Film structure's texture when it has one, else Hypertone's own (.rgb 0).
+      const struct = L.filmStructMade && structureTex === L.filmStructMade.out.tex ? L.filmStructMade : null;
+      let into = struct?.out;
+      if (!into) {
+        if (!L.hypertoneOnly || L.hypertoneOnly.w !== src.w || L.hypertoneOnly.h !== src.h) {
+          if (L.hypertoneOnly) g.free(L.hypertoneOnly);
+          L.hypertoneOnly = g.target(src.w, src.h, true);
+          const gl = g.gl;
+          gl.bindFramebuffer(gl.FRAMEBUFFER, L.hypertoneOnly.fbo);
+          gl.clearColor(0, 0, 0, 0);
+          gl.clear(gl.COLOR_BUFFER_BIT);
+          gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        }
+        into = L.hypertoneOnly;
+        u.uFilmStructure = 0;
+      } else if (L.hypertoneOnly) { g.free(L.hypertoneOnly); L.hypertoneOnly = null; }
+      const key = `${hypertone.y0}|${roi.x},${roi.y},${roi.w},${roi.h}`;
+      const w = L.hypertoneWritten;
+      if (w?.into !== into || w.map !== mapRef || w.struct !== struct || w.key !== key) {
+        const clip = g.clip;
+        g.clip = null;
+        try { (this.hypertoneGpu ??= new HypertoneGpu(g, this.hypertoneProgram)).write(map, into, [roi.x, roi.y, roi.w, roi.h], hypertone.y0); }
+        finally { g.clip = clip; }
+        L.hypertoneWritten = { into, map: mapRef, struct, key };
+      }
+      structureTex = into.tex;
+    }.bind(this);
+    if (!detailLog) {
+      if (!productsOnly) yield* prepareStructure();
+      yield* prepareHypertone();
+      if (productsOnly) return;
+    }
     const previewClarity = directPreview ? preview?.clarityMap : null;
     if (previewClarity) {
       clarity = previewClarity.tex; u.uClarityScale = previewClarity.scale; u.uClarityPreview = 1; this.mapsHeld = true;
@@ -4001,7 +4111,11 @@ export class Engine {
       clarity = out.tex;
       u.uClarityScale = buildAmount === photoClarity ? 1 : clarityScale(photoClarity, buildAmount)!;
     }
-    if (detailLog) yield* prepareStructure();
+    if (detailLog) {
+      if (!productsOnly) yield* prepareStructure();
+      yield* prepareHypertone();
+      if (productsOnly) return;
+    }
     if (opts.products) {
       if (ll) {
         opts.products.clarity = this.L.clarityBoundaries;

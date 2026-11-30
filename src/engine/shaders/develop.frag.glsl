@@ -60,6 +60,8 @@ uniform vec3 uOutside;
 uniform float uTap;
 uniform float uFilmStructure;
 uniform sampler2D uFilmStructureTex;
+// 1 when unit 5's alpha holds Hypertone's map.
+uniform float uScanHtOn;
 // Tap 1 also writes the print it measured (Clarity's input) here, when a second target is bound.
 layout(location = 1) out vec4 outPrint;
 uniform float uTapMask;
@@ -182,7 +184,10 @@ void main() {
   // Film structure (film version 2): tap 15 is the light the film sees, from which the engine makes
   // Film softness and Film edges' change to it (engine/filmdevgpu.ts); uFilmStructure scales it.
   if (uTap > 14.5) { outColor = vec4(x, 1.0); return; }
-  if (uFilmStructure > 0.0) x = max(x + uFilmStructure * texture(uFilmStructureTex, ruv).rgb, vec3(0.0));
+  // Its alpha holds Hypertone's blurred luminance on a scanned film (engine/hypertonegpu.ts).
+  vec4 filmMaps = uFilmStructure > 0.0 || uScanHtOn > 0.5 ? texture(uFilmStructureTex, ruv) : vec4(0.0);
+  if (uFilmStructure > 0.0) x = max(x + uFilmStructure * filmMaps.rgb, vec3(0.0));
+  gScanHt = filmMaps.a;
   // The neutral curve renders the print, then the optional look applies to it; a film stock
   // renders the print itself from scene light instead (stages/film.glsl).
   vec3 e = uFilmOn > 0.5 ? stageFilmPrint(x) : stageToneProfile(x);

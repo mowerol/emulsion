@@ -83,6 +83,7 @@ import { PACKS, customLookId, lookFile, recipeLookFile, registerCustomLook, stoc
 import { scanEncode, scanFinish, scanPixel, scanUniforms, type FilmScanData } from '../../src/engine/filmscan';
 import { COLORCHECKER, scanAuto, scanSample, SCAN_AUTO_SIZE } from '../../src/engine/scanauto';
 import { stockOf } from '../../src/engine/scanautogpu';
+import { blur as htBlur, hypertoneAlpha, hypertoneSigma, hypertoneY0, luminance as htLuminance } from '../../src/engine/hypertone';
 import { filmCorrection, filmDensity, filmExposure, filmPrint, filmPrintBlend, filmTextureData, filmUniforms } from '../../src/engine/film';
 import { filmEdgesGain, filmStructureLight } from '../../src/engine/filmdev';
 import { scatterImage, SCATTER_DEFAULTS } from '../../src/engine/scatter';
@@ -646,6 +647,142 @@ async function probeScanAuto(eng: Engine) {
     eng.release(src);
   }
   out.glError = eng.gpu.gl.getError();
+  return out;
+}
+
+/**
+ * Hypertone (?hypertone, docs/plans/frontier-scan-next.md Part 2) on a 1024 × 682 scene (a dark
+ * third, ColorChecker patches, a bright third) on Gold 200 scanned: the GPU map against
+ * engine/hypertone.ts (luminance of the film's density, 2 × 2, the 1 mm Gaussian), the whole engine
+ * against film.ts with the GPU map's shift, slider 0 against no Hypertone, zoomed regions against the
+ * whole render (from the full source and from a half-size preview), with and without Film
+ * structure, and which changes make the map again.
+ */
+async function probeHypertone(eng: Engine) {
+  const out: Record<string, unknown> = {};
+  const W = 1024, H = 682;
+  const halfOf = (v: number) => { const f = new Float32Array([v]), i = new Uint32Array(f.buffer)[0]; const s = (i >>> 16) & 0x8000, e = ((i >>> 23) & 255) - 112, m = i & 0x7fffff;
+    return e <= 0 ? s : e >= 31 ? s | 0x7c00 : s | (e << 10) | Math.round(m / 8192); };
+  const floatOf = (h: number) => { const e = (h >> 10) & 31, m = h & 1023, s = h & 0x8000 ? -1 : 1; return e === 0 ? s * m * 2 ** -24 : s * (1 + m / 1024) * 2 ** (e - 15); };
+  const scene = (x: number, y: number): Vec3 => {
+    const ripple = 1 + 0.15 * ((x >> 1) + (y >> 1) & 1);
+    if (x < W / 3) return [0.025 * ripple, 0.025 * ripple, 0.025 * ripple];
+    if (x >= 2 * W / 3) return [1.4 * ripple, 1.4 * ripple, 1.3 * ripple];
+    return COLORCHECKER[Math.floor((x - W / 3) / (W / 3) * 6) + 6 * Math.floor(y / H * 4)];
+  };
+  const make = (w: number, h: number, f: (x: number, y: number) => Vec3) => {
+    const data = new Uint16Array(w * h * 4), light: Vec3[] = [];
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const v = f(x, y);
+      data.set([halfOf(v[0]), halfOf(v[1]), halfOf(v[2]), halfOf(1)], 4 * (y * w + x));
+      light.push([floatOf(data[4 * (y * w + x)]), floatOf(data[4 * (y * w + x) + 1]), floatOf(data[4 * (y * w + x) + 2])]);
+    }
+    return { src: eng.sourceFromHalf({ width: w, height: h, mode: InputMode.SceneLinear, white: null, lens: null, camera: null, frame: null, fullWidth: W, fullHeight: H, data }), light };
+  };
+  const { src: full, light } = make(W, H, scene);
+  const { src: preview } = make(W / 2, H / 2, (x, y) => { const c = [scene(2 * x, 2 * y), scene(2 * x + 1, 2 * y), scene(2 * x, 2 * y + 1), scene(2 * x + 1, 2 * y + 1)]; return [0, 1, 2].map(k => c.reduce((a, v) => a + v[k], 0) / 4) as Vec3; });
+  const base = { ...defaultRecipe('neutral', 'straight'), grain: 0, sharpen: 0, captureSharpening: 0 };
+  const scan = { ...withLook(base, 'film', 'gold200'), filmOutput: 'scan' as const };
+  const recipe: Recipe = { ...scan, filmStructure: 0, scanHypertone: 100 };
+  await eng.prepare(recipe);
+  const scanned = (await loadLut(recipeLookFile(recipe)!))!.film!;
+  const y0 = hypertoneY0(scanned), alpha = hypertoneAlpha(100);
+  out.y0 = y0;
+  const lane = () => (eng as unknown as { L: { hypertoneMade: { out: { fbo: WebGLFramebuffer; w: number; h: number } } | null } }).L;
+  const gpu = () => (eng as unknown as { hypertoneGpu: { maps: number } | null }).hypertoneGpu;
+  const px = eng.readPixels(full, recipe, W, H, 1).slice();
+  // The GPU map.
+  const gl = eng.gpu.gl, made = lane().hypertoneMade!.out, mw = made.w, mh = made.h;
+  const raw = new Float32Array(mw * mh * 4);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, made.fbo);
+  gl.readPixels(0, 0, mw, mh, gl.RGBA, gl.FLOAT, raw);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  const map = Float32Array.from({ length: mw * mh }, (_, i) => raw[4 * i]);
+  // The reference map: the luminance of the light at half size (the source's first mipmap, a 2 × 2
+  // average, which the tap at the map's size samples), blurred.
+  const y = new Float32Array(mw * mh);
+  for (let j = 0; j < mh; j++) for (let i = 0; i < mw; i++) {
+    const avg = [0, 1, 2].map(k => [[0, 0], [1, 0], [0, 1], [1, 1]].reduce((a, [dx, dy]) => a + light[(2 * j + dy) * W + 2 * i + dx][k], 0) / 4) as Vec3;
+    y[j * mw + i] = htLuminance(scanSample(scanned, avg));
+  }
+  const ref = htBlur(y, mw, mh, hypertoneSigma(mw));
+  let mapWorst = 0;
+  for (let i = 0; i < ref.length; i++) mapWorst = Math.max(mapWorst, Math.abs(ref[i] - map[i]));
+  out.map = { size: [mw, mh], worstD: mapWorst, range: [ref.reduce((a, v) => Math.min(a, v), Infinity), ref.reduce((a, v) => Math.max(a, v), -Infinity)] };
+  // The engine against film.ts with the GPU map's shift at each pixel (bilinear, as the write pass).
+  const mapAt = (x: number, yy: number) => {
+    const fx = (x + 0.5) / W * mw - 0.5, fy = (yy + 0.5) / H * mh - 0.5;
+    const i = Math.floor(fx), j = Math.floor(fy), wx = fx - i, wy = fy - j;
+    const at = (a: number, b: number) => map[Math.min(mh - 1, Math.max(0, b)) * mw + Math.min(mw - 1, Math.max(0, a))];
+    return (at(i, j) * (1 - wx) + at(i + 1, j) * wx) * (1 - wy) + (at(i, j + 1) * (1 - wx) + at(i + 1, j + 1) * wx) * wy;
+  };
+  const display = (print: Vec3) => mulVec(REC2020_TO_SRGB, print.map(srgbEotf) as Vec3).map(v => 255 * srgbOetf(Math.min(1, Math.max(0, v))));
+  let worst8 = 0, skipped = 0, moved = 0, at: unknown = null;
+  for (let i = 0; i < W * H; i += 37) {
+    const x = i % W, yy = Math.floor(i / W), shift = alpha * (mapAt(x, yy) - y0);
+    const print = filmPrint(scanned, light[i], undefined, shift);
+    const lin = mulVec(REC2020_TO_SRGB, print.map(srgbEotf) as Vec3);
+    if (lin.some(v => v < -1e-3 || v > 1.001)) { skipped++; continue; }
+    const want = display(print), plain = display(filmPrint(scanned, light[i]));
+    for (let k = 0; k < 3; k++) {
+      if (Math.abs(px[4 * i + k] - want[k]) > worst8) { worst8 = Math.abs(px[4 * i + k] - want[k]); at = { x, y: yy, k, want: want[k], got: px[4 * i + k], plain: plain[k], light: light[i] }; }
+      moved = Math.max(moved, Math.abs(want[k] - plain[k]));
+    }
+  }
+  // Hypertone off, the same comparison (the output stage's own error).
+  const offPx = eng.readPixels(full, { ...recipe, scanHypertone: undefined }, W, H, 1).slice();
+  let offWorst = 0;
+  for (let i = 0; i < W * H; i += 37) {
+    const print = filmPrint(scanned, light[i]);
+    if (mulVec(REC2020_TO_SRGB, print.map(srgbEotf) as Vec3).some(v => v < -1e-3 || v > 1.001)) continue;
+    const want = display(print);
+    for (let k = 0; k < 3; k++) offWorst = Math.max(offWorst, Math.abs(offPx[4 * i + k] - want[k]));
+  }
+  // Where the errors are: over 2 steps, by region of the scene.
+  const over2: Record<string, number> = { dark: 0, patches: 0, bright: 0 }, sampled: Record<string, number> = { dark: 0, patches: 0, bright: 0 };
+  const tops: unknown[] = [];
+  for (let i = 0; i < W * H; i += 37) {
+    const x = i % W, yy = Math.floor(i / W), part = x < W / 3 ? 'dark' : x >= 2 * W / 3 ? 'bright' : 'patches';
+    const shift = alpha * (mapAt(x, yy) - y0), print = filmPrint(scanned, light[i], undefined, shift);
+    if (mulVec(REC2020_TO_SRGB, print.map(srgbEotf) as Vec3).some(v => v < -1e-3 || v > 1.001)) continue;
+    const want = display(print), e = Math.max(...[0, 1, 2].map(k => Math.abs(px[4 * i + k] - want[k])));
+    sampled[part]++;
+    if (e > 2) { over2[part]++; if (tops.length < 8) tops.push({ x, y: yy, e, shift, light: light[i] }); }
+  }
+  out.engine = { worst8bit: worst8, at, offWorst8bit: offWorst, skipped, hypertoneMovesUpTo8bit: moved, over2, sampled, tops };
+  // Slider 0 is no Hypertone.
+  const none = eng.readPixels(full, { ...recipe, scanHypertone: undefined }, W, H, 1).slice();
+  const zero = eng.readPixels(full, { ...recipe, scanHypertone: 0 }, W, H, 1).slice();
+  out.zeroEqualsOff = none.every((v, i) => v === zero[i]);
+  // Regions (zoomed in) against the whole render, from the full source and from the preview.
+  const compare = (a: Uint8Array, b: Uint8Array) => { let worst = 0, over = 0; for (let i = 0; i < a.length; i++) { const d = Math.abs(a[i] - b[i]); if (d > worst) worst = d; if (d > 1) over++; } return { worst, over1: over }; };
+  const views: Record<string, { x: number; y: number; w: number; h: number }> = { centre: { x: 0.375, y: 0.375, w: 0.25, h: 0.25 }, edge: { x: 0.2, y: 0.1, w: 0.25, h: 0.25 }, corner: { x: 0.75, y: 0.75, w: 0.25, h: 0.25 } };
+  for (const [rn, r] of Object.entries({ plain: recipe, structure: { ...recipe, filmStructure: 100 }, cropped: { ...recipe, crop: { ...FULL, x: 0.1, y: 0.05, w: 0.8, h: 0.85, angle: 3 } } })) {
+    for (const [vn, v] of Object.entries(views)) {
+      const crop = r.crop ?? FULL, w = Math.round(v.w * crop.w * W), h = Math.round(v.h * crop.h * H);
+      const whole = eng.readPixels(full, r, w, h, 1, false, v);
+      const exact = eng.readPixels(full, r, w, h, 1, false, v, undefined, full);
+      const viaPreview = eng.readPixels(full, r, w, h, 1, false, v, undefined, preview);
+      const off = eng.readPixels(full, { ...r, scanHypertone: undefined }, w, h, 1, false, v);
+      const offExact = eng.readPixels(full, { ...r, scanHypertone: undefined }, w, h, 1, false, v, undefined, full);
+      const regionLane = (eng as unknown as { region: { hypertoneMade: unknown; hypertoneWritten: { key: string } | null } }).region;
+      out[`region_${rn}_${vn}`] = { exact: compare(whole, exact), preview: compare(whole, viaPreview), hypertoneEffect: compare(whole, off).worst, regionEffect: compare(exact, offExact).worst, offRegionVsWhole: compare(off, offExact).worst, regionMadeOwnMap: !!regionLane?.hypertoneMade, written: regionLane?.hypertoneWritten?.key };
+    }
+  }
+  // With Film structure, Hypertone's change in the flat dark and bright thirds is the same as without.
+  const flat = (r: Recipe) => { const a = eng.readPixels(full, r, W, H, 1).slice(), b = eng.readPixels(full, { ...r, scanHypertone: undefined }, W, H, 1).slice(); return [[0.12, 0.5], [0.9, 0.5]].map(([fx, fy]) => { const o = 4 * (Math.round(fy * H) * W + Math.round(fx * W)); return a[o + 1] - b[o + 1]; }); };
+  out.flatChange = { withoutStructure: flat(recipe), withStructure: flat({ ...recipe, filmStructure: 100 }) };
+  // Which changes make the map again: Exposure does (it changes the film's input); Hypertone's own
+  // amount and Film structure don't.
+  const count = (f: () => void) => { const before = gpu()!.maps; f(); return gpu()!.maps - before; };
+  eng.readPixels(full, recipe, 600, 400, 1);
+  out.mapsOn = {
+    amount: count(() => { for (const a of [20, 55, 90]) eng.readPixels(full, { ...recipe, scanHypertone: a }, 600, 400, 1); }),
+    structure: count(() => { for (const a of [30, 100]) eng.readPixels(full, { ...recipe, filmStructure: a }, 600, 400, 1); }),
+    exposure: count(() => { for (const exposure of [0.3, -0.7]) eng.readPixels(full, { ...recipe, exposure }, 600, 400, 1); }),
+  };
+  out.glError = gl.getError();
+  eng.release(full); eng.release(preview);
   return out;
 }
 
@@ -2990,7 +3127,7 @@ try {
         capture: { camera: ['OM Digital Solutions OM-3', 'Olympus OM-3', 'FUJIFILM X-T30 II', 'Fujifilm X-T30 II'][i % 4], date: null },
       }));
       // &scan: the active photo on Gold 200 scanned with Auto levels, to show the Look section's Development rows.
-      if (new URLSearchParams(location.search).has('scan')) many[1].recipe = { ...withLook(defaultRecipe(), 'film', 'gold200'), filmOutput: 'scan', scanAuto: true };
+      if (new URLSearchParams(location.search).has('scan')) many[1].recipe = { ...withLook(defaultRecipe(), 'film', 'gold200'), filmOutput: 'scan', scanAuto: true, scanHypertone: 40 };
       useApp.setState({ photos: many, folder: { root: '/probe/Portugal', name: 'Portugal', unreadable: 0 }, view: 'develop', active: 1, selected: new Set([many[1].path]),
         filter: { ...NO_FILTER, edit: 'edited', flags: new URLSearchParams(location.search).has('flags') ? ['pick', 'none'] : [], labels: [], camera: new URLSearchParams(location.search).has('camera') ? 'OM System OM-3' : '' } });
       const params = new URLSearchParams(location.search);
@@ -3477,6 +3614,21 @@ if (photoArg) {
     eng.release(full);eng.release(preview);eng.dispose();
   }catch(e){out.error=String(e)+(e instanceof Error?e.stack:'');}
   const pre=document.createElement('pre');pre.id='region';pre.textContent=JSON.stringify(out);document.body.append(pre);
+})();
+
+// ?hypertone: Hypertone (probeHypertone), in <pre id="hypertone">.
+(async () => {
+  if (!new URLSearchParams(location.search).has('hypertone')) return;
+  let res: unknown;
+  try {
+    res = await probeHypertone(new Engine(document.createElement('canvas')));
+  } catch (e) {
+    res = { error: String(e), stack: (e as Error).stack };
+  }
+  const pre = document.createElement('pre');
+  pre.id = 'hypertone';
+  pre.textContent = JSON.stringify(res);
+  document.body.append(pre);
 })();
 
 // ?scanauto: Auto levels (probeScanAuto), in <pre id="scanauto">.
