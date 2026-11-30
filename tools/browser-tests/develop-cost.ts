@@ -4,6 +4,8 @@
 import { Engine, InputMode } from '../../src/engine/engine';
 import { defaultRecipe, type Recipe } from '../../src/film/recipe';
 import { newGradient, newMask } from '../../src/film/masks';
+import { withLook } from '../../src/film/looks';
+import { setLooksBase } from '../../src/engine/lutstore';
 
 const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
 const median = (v: number[]) => +[...v].sort((a, b) => a - b)[Math.floor(v.length / 2)].toFixed(1);
@@ -46,7 +48,31 @@ const COMBOS: Record<string, (t: string) => string> = {
 };
 
 
-async function stubs(list = STUBS) {
+// ?scan: Film Scan's finish after lattice B (docs/plans/frontier-scan-next.md), on Gold 200 scanned:
+// negadoctor analytic (as shipped), negadoctor read from a baked 256-point curve per channel in the
+// film texture's curves slice (the cost of the lookups; its values are not meaningful), and lattice B
+// alone (the cost before the split, when the lattice held the finished scan).
+const SCAN_FINISH = /vec3 scanFinish\(vec3 d\) \{\n  vec3 corrected[\s\S]*?\n  vec3 v = mix\(g, clip \+ \(1\.0 - exp\(\(clip - g\) \/ comp\)\) \* comp, step\(clip, g\)\);/;
+// Each variant keeps only the film stage between input and output, and finishes the scan 8 times
+// in a chain, so the finish's own cost stands out of the pass's noise: (variant − latticeOnly) / 8
+// is one finish per pixel.
+const filmOnly = (t: string) => t.replace(/(void main\(\) \{[\s\S]*?vec3 x = stageInput\(texture\(uSrc, ruv\)\);)[\s\S]*?(\n  outColor = vec4\(d, 1\.0\);)/, '$1\n  vec3 d = stageOutput(stageFilm(x));$2');
+const chained = (t: string) => t.replace('return uFilmScan > 0.5 ? scanFinish(b) : b;', 'vec3 r = b;\n  for (int k = 0; k < 8; k++) r = scanFinish(b + 1e-6 * r);\n  return r;');
+const SCAN_VARIANTS: Record<string, (t: string) => string> = {
+  'scan:analytic': (t) => chained(filmOnly(t)),
+  'scan:curve': (t) => chained(filmOnly(t)).replace(SCAN_FINISH, `vec3 scanFinish(vec3 d) {
+  vec3 s = clamp((d + 0.5) * 56.0, 0.0, 254.999);
+  int n = uFilmN, z = 2 * n;
+  vec3 v;
+  for (int c = 0; c < 3; c++) {
+    int i = int(s[c]), k = 512 + 256 * c + i;
+    float a = filmAt(k % n, k / n, z)[c], b = filmAt((k + 1) % n, (k + 1) / n, z)[c];
+    v[c] = a + (s[c] - float(i)) * (b - a);
+  }`),
+  'scan:latticeOnly': (t) => filmOnly(t).replace('return uFilmScan > 0.5 ? scanFinish(b) : b;', 'return b;'),
+};
+
+async function stubs(list = STUBS, recipe: Recipe = defaultRecipe('neutral', 'straight'), variants: Record<string, (t: string) => string> = COMBOS) {
   const out: Record<string, number> = {};
   const W = 2560, H = 1707;
   const data = new Uint16Array(W * H * 4);
@@ -55,8 +81,8 @@ async function stubs(list = STUBS) {
   for (const [name, find] of list) {
     WebGL2RenderingContext.prototype.shaderSource = function (sh, text) {
       if (find && text.includes('void main() {\n  vec3 f = vec3(uView.xy')) {
-        if (COMBOS[find]) {
-          const edited = COMBOS[find](text);
+        if (variants[find]) {
+          const edited = variants[find](text);
           if (edited === text) throw Error(`combo ${name} changed nothing`);
           text = edited;
         } else {
@@ -71,7 +97,8 @@ async function stubs(list = STUBS) {
     const engine = new Engine(canvas);
     const gl = engine.gpu.gl;
     const src = engine.sourceFromHalf({ width: W, height: H, fullWidth: 7728, fullHeight: 5152, mode: InputMode.SceneLinear, white: null, data });
-    const base: Recipe = { ...defaultRecipe('neutral', 'straight') };
+    const base: Recipe = { ...recipe };
+    await engine.prepare(base);
     const times: number[] = [];
     for (let i = 0; i < 14; i++) {
       const t0 = performance.now();
@@ -89,6 +116,15 @@ async function stubs(list = STUBS) {
 }
 
 async function main() {
+  if (location.search.includes('scan')) {
+    setLooksBase('/looks/');
+    const recipe: Recipe = { ...withLook(defaultRecipe(), 'film', 'gold200'), filmOutput: 'scan', grain: 0, sharpen: 0, captureSharpening: 0 };
+    const runs: Record<string, number>[] = [];
+    // Interleaved repeats, so drift in the GPU's clock affects every variant alike.
+    for (let r = 0; r < 3; r++) runs.push(await stubs(Object.keys(SCAN_VARIANTS).map((k): [string, string] => [k, k]), recipe, SCAN_VARIANTS));
+    document.body.dataset.result = `PASS: ${JSON.stringify(runs)}`;
+    return;
+  }
   if (location.search.includes('tp')) { document.body.dataset.result = `PASS: ${JSON.stringify(await stubs(Object.keys(COMBOS).filter(k => k.startsWith('tp:')).map((k): [string, string] => [k, k])))}`; return; }
   if (location.search.includes('only')) { document.body.dataset.result = `PASS: ${JSON.stringify(await stubs([['none', ''], ...Object.keys(COMBOS).filter(k => k.startsWith('only:')).map((k): [string, string] => [k, k])]))}`; return; }
   if (location.search.includes('combo')) { document.body.dataset.result = `PASS: ${JSON.stringify(await stubs([['none', ''], ...Object.keys(COMBOS).filter(k => !k.startsWith('only:')).map((k): [string, string] => [k, k])]))}`; return; }

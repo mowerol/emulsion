@@ -16,8 +16,10 @@
 //    unchanged.
 // 4. A 3x3 from the scanner's channels to linear Rec.2020, fitted per stock to the stock's own print
 //    colours (tools/spektrabake/bake-scan.ts).
-// Output is encoded as lattice B is (tools/spektrabake/main.c oetf: the sRGB curve on linear
-// Rec.2020), so the Film stage reads it unchanged.
+// Lattice B holds steps 1 and 2, the balanced density (scanDensity); the shader finishes the scan
+// (stages/filmcore.glsl scanFinish: Auto levels' a·d + b, engine/scanauto.ts, then steps 3 and 4)
+// and encodes it as lattice B is for a print (tools/spektrabake/main.c oetf: the sRGB curve on
+// linear Rec.2020), so the rest of the Film stage reads it unchanged.
 // Deviations (Oli, 2026-11-30): spektrafilm's simulated negative is read through Status M and fed to
 // negadoctor, which upstream takes from a camera or scanner capture; negadoctor's pickers are
 // applied to a reference scene exposed on the stock, not to a photo (bake-scan.ts); the grey balance
@@ -125,21 +127,60 @@ export function negadoctor(p: Negadoctor, t: Vec3): Vec3 {
   }) as Vec3;
 }
 
-/** The scan from the scanner's raw transmittance, linear Rec.2020 (balanceTransmittance, negadoctor and the matrix, unrolled). */
-function scanOf(scan: FilmScanData, t: Vec3): Vec3 {
-  const p = scan.negadoctor, ramp = scan.greyRamp, k = ramp.length / 3, m = scan.matrix;
-  const black = -p.exposure * (1 + p.black), comp = 1 - p.softClip;
-  const v: Vec3 = [0, 0, 0];
+/**
+ * What the shader finishes a scan with, after lattice B (negadoctor and the matrix): a scanned
+ * film carries it (FilmData.scan), and the scan's own data is one.
+ */
+export interface ScanFinish {
+  negadoctor: Negadoctor;
+  matrix: number[];
+}
+
+/**
+ * Auto levels' correction of the balanced density per channel, d' = a·d + b (engine/scanauto.ts),
+ * between the grey balance and the inversion, where a lab scanner levels the negative.
+ */
+export interface ScanLevels {
+  a: Vec3;
+  b: Vec3;
+}
+
+/** Auto levels off: the scan as fixed for the stock. */
+export const LEVELS_OFF: ScanLevels = { a: [1, 1, 1], b: [0, 0, 0] };
+
+/**
+ * Lattice B of a scanned film: the scanner's raw transmittance to the balanced density above the
+ * base, per channel (balanceTransmittance's density: the green density of the grey each channel
+ * belongs to). Linear in density, so the lattice interpolates the quantity the shader finishes.
+ */
+export function scanDensity(scan: FilmScanData, t: Vec3): Vec3 {
+  const dmin = scan.negadoctor.dmin, ramp = scan.greyRamp, k = ramp.length / 3;
+  const d: Vec3 = [0, 0, 0];
   for (let c = 0; c < 3; c++) {
-    let d = Math.log10(p.dmin[c] / Math.max(t[c], THRESHOLD));
+    let v = Math.log10(dmin[c] / Math.max(t[c], THRESHOLD));
     if (c !== 1) {
       // balanceDensity: binary search for the ramp segment, extended past the ends.
       let lo = 1, hi = k - 1;
-      while (lo < hi) { const mid = (lo + hi) >> 1; if (ramp[3 * mid + c] < d) lo = mid + 1; else hi = mid; }
+      while (lo < hi) { const mid = (lo + hi) >> 1; if (ramp[3 * mid + c] < v) lo = mid + 1; else hi = mid; }
       const x0 = ramp[3 * (lo - 1) + c], x1 = ramp[3 * lo + c], y0 = ramp[3 * (lo - 1) + 1], y1 = ramp[3 * lo + 1];
-      d = x1 === x0 ? y1 : y0 + (y1 - y0) * (d - x0) / (x1 - x0);
+      v = x1 === x0 ? y1 : y0 + (y1 - y0) * (v - x0) / (x1 - x0);
     }
-    // negadoctor on the balanced transmittance dmin·10^-d, whose log density is -d.
+    d[c] = v;
+  }
+  return d;
+}
+
+/**
+ * The scan from the balanced density, linear Rec.2020: Auto levels (a·d + b), negadoctor on the
+ * balanced transmittance dmin·10^-d (whose log density is -d), then the matrix. Mirrors
+ * stages/filmcore.glsl scanFinish.
+ */
+export function scanFinish(f: ScanFinish, density: Vec3, levels: ScanLevels = LEVELS_OFF): Vec3 {
+  const p = f.negadoctor, m = f.matrix;
+  const black = -p.exposure * (1 + p.black), comp = 1 - p.softClip;
+  const v: Vec3 = [0, 0, 0];
+  for (let c = 0; c < 3; c++) {
+    const d = levels.a[c] * density[c] + levels.b[c];
     const corrected = (p.wbHigh[c] / p.dmax) * -d + p.wbHigh[c] * p.offset * p.wbLow[c];
     const print = Math.max(-(p.exposure * 10 ** corrected + black), 0);
     const g = print ** p.gamma;
@@ -149,7 +190,26 @@ function scanOf(scan: FilmScanData, t: Vec3): Vec3 {
 }
 
 /** The scan of one film density, linear Rec.2020. */
-export const scanPixel = (scan: FilmScanData, cmy: Vec3): Vec3 => scanOf(scan, scannerTransmittance(scan, cmy));
+export const scanPixel = (scan: FilmScanData, cmy: Vec3, levels: ScanLevels = LEVELS_OFF): Vec3 =>
+  scanFinish(scan, scanDensity(scan, scannerTransmittance(scan, cmy)), levels);
+
+/**
+ * stages/filmcore.glsl's scan uniforms. negadoctor's constants are folded with Auto levels: its
+ * corrected density k1·(-(a·d + b)) + k0 is uScanOffset - uScanSlope·d, with k1 = wb_high / D max
+ * and k0 = wb_high·offset·wb_low; uScanTone is its print exposure, black (-black in negadoctor's
+ * terms), paper grade and gloss. The matrix goes in row-major, so the shader multiplies v * M.
+ */
+export function scanUniforms(f: ScanFinish, levels: ScanLevels = LEVELS_OFF) {
+  const p = f.negadoctor;
+  const k1 = p.wbHigh.map(w => w / p.dmax), k0 = p.wbHigh.map((w, c) => w * p.offset * p.wbLow[c]);
+  return {
+    uFilmScan: 1,
+    uScanSlope: k1.map((k, c) => k * levels.a[c]),
+    uScanOffset: k0.map((k, c) => k - k1[c] * levels.b[c]),
+    uScanTone: [p.exposure, p.exposure * (1 + p.black), p.gamma, p.softClip],
+    uScanMatrix: f.matrix,
+  };
+}
 
 /** tools/spektrabake/main.c oetf: the sRGB curve, odd-symmetric. */
 export function scanEncode(l: number): number {
@@ -158,8 +218,9 @@ export function scanEncode(l: number): number {
 }
 
 /**
- * The Scan lattice: n^3 x RGB over lattice B's density domain, red fastest, encoded as lattice B.
- * Same as scanPixel at each point; the transmittance factors per dye over the grid
+ * The Scan lattice: n^3 x RGB over lattice B's density domain, red fastest, holding the balanced
+ * density (scanDensity) that stages/filmcore.glsl finishes. Same as scanDensity of the scanner's
+ * read at each point; the transmittance factors per dye over the grid
  * (10^-(base + c·C + m·M + y·Y) = 10^-base · 10^-c·C · 10^-m·M · 10^-y·Y), so its exponentials are
  * taken once per grid line, not per point.
  */
@@ -193,9 +254,7 @@ export function scanLattice(scan: FilmScanData, domain: { lo: Vec3; hi: Vec3 }, 
         const light = gm[j] * fr[r * L + j];
         t0 += sm[0][j] * light; t1 += sm[1][j] * light; t2 += sm[2][j] * light;
       }
-      const v = scanOf(scan, [t0, t1, t2]);
-      const o = 3 * ((b * n + g) * n + r);
-      out[o] = scanEncode(v[0]); out[o + 1] = scanEncode(v[1]); out[o + 2] = scanEncode(v[2]);
+      out.set(scanDensity(scan, [t0, t1, t2]), 3 * ((b * n + g) * n + r));
     }
   }
   return out;

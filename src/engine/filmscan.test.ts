@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { balanceDensity, negadoctor, scanEncode, scanLattice, scannerTransmittance, scanPixel, SCAN_WAVELENGTHS, type FilmScanData, type Negadoctor } from './filmscan';
+import { balanceDensity, balanceTransmittance, LEVELS_OFF, negadoctor, scanDensity, scanEncode, scanFinish, scanLattice, scannerTransmittance, scanPixel, scanUniforms, SCAN_WAVELENGTHS, type FilmScanData, type Negadoctor } from './filmscan';
 import { filmCorrection, filmDensity, filmExposure, filmPrint, parseFilm, type FilmData } from './film';
 import { canScanFilm, recipeLookFile, withLook } from '../film/looks';
 import { defaultRecipe, normalizeRecipe } from '../film/recipe';
+import { applyCopiedSettings } from '../film/copysettings';
+import { applyPreset } from '../film/presets';
 import type { Vec3 } from '../film/stocks';
 
 const film = (name: string): FilmData => { const b = readFileSync(`public/looks/film/${name}.film`); return parseFilm(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength)); };
@@ -94,15 +96,59 @@ describe('Film Scan (Status M read, grey balance, negadoctor)', () => {
     }
   });
 
-  it('builds the lattice B the Film stage reads: scanPixel at each point, encoded as the print’s', () => {
+  it('builds the lattice B the Film stage reads: the balanced density at each point', () => {
     const n = 9, domain = gold.meta.densityB;
     const lattice = scanLattice(goldScan, domain, n);
     expect(lattice.length).toBe(n ** 3 * 3);
     for (const [r, g, b] of [[0, 0, 0], [4, 2, 7], [8, 8, 8], [1, 6, 3]]) {
       const at = (k: number, i: number) => domain.lo[k] + (domain.hi[k] - domain.lo[k]) * i / (n - 1);
-      const want = scanPixel(goldScan, [at(0, r), at(1, g), at(2, b)]).map(scanEncode);
+      const want = scanDensity(goldScan, scannerTransmittance(goldScan, [at(0, r), at(1, g), at(2, b)]));
       const o = 3 * ((b * n + g) * n + r);
       for (let k = 0; k < 3; k++) expect(lattice[o + k]).toBeCloseTo(want[k], 5);
+    }
+  });
+
+  it('splits the scan without changing it: the balanced density, then negadoctor and the matrix', () => {
+    // The scan as built before the split (balanceTransmittance, negadoctor, matrix), on the same densities.
+    const before = (s: FilmScanData, cmy: Vec3): Vec3 => {
+      const v = negadoctor(s.negadoctor, balanceTransmittance(s, scannerTransmittance(s, cmy))), m = s.matrix;
+      return [0, 1, 2].map(r => m[3 * r] * v[0] + m[3 * r + 1] * v[1] + m[3 * r + 2] * v[2]) as Vec3;
+    };
+    for (const name of ['kodak_gold_200', 'fujifilm_c200', 'kodak_portra_800_push2']) {
+      const f = film(name), s = scanData(name);
+      for (let i = 0; i < 40; i++) {
+        const x: Vec3 = [0.18 * 2 ** ((i % 7) - 4), 0.18 * 2 ** (((i * 3) % 9) - 5), 0.18 * 2 ** (((i * 5) % 8) - 4)];
+        const cmy = density(f, x);
+        const want = before(s, cmy), got = scanPixel(s, cmy);
+        for (let k = 0; k < 3; k++) expect(got[k], `${name} ${x}`).toBeCloseTo(want[k], 9);
+        expect(scanFinish(s, scanDensity(s, scannerTransmittance(s, cmy)), LEVELS_OFF)).toEqual(got);
+      }
+    }
+  });
+
+  it('finishes the lattice’s density within 0.4 of an 8-bit step of the scan computed directly', () => {
+    const scanned: FilmData = { ...gold, b: scanLattice(goldScan, gold.meta.densityB, gold.meta.n), scan: goldScan };
+    let worst = 0;
+    for (let i = 0; i < 64; i++) {
+      const y = 2 ** (-9 + ((i * 7) % 12));
+      const x: Vec3 = [y * (0.1 + ((i * 13) % 10) / 10), y * (0.1 + ((i * 29) % 10) / 10), y * (0.1 + ((i * 17) % 10) / 10)];
+      const direct = scanPixel(goldScan, density(gold, x)).map(scanEncode);
+      filmPrint(scanned, x).forEach((v, k) => { worst = Math.max(worst, Math.abs(v - direct[k]) * 255); });
+    }
+    expect(worst).toBeLessThan(0.4);
+  });
+
+  it('folds Auto levels into negadoctor’s uniforms: the shader’s form equals scanFinish', () => {
+    const levels = { a: [1.08, 1, 0.93] as Vec3, b: [0.05, -0.2, 0.11] as Vec3 };
+    const u = scanUniforms(goldScan, levels);
+    const [exposure, top, gamma, clip] = u.uScanTone;
+    for (const d of [[0.1, 0.4, 0.2], [1.2, 1.0, 1.4], [2.4, 2.2, 2.0]] as Vec3[]) {
+      const v = [0, 1, 2].map(c => {
+        const print = Math.max(top - exposure * 10 ** (u.uScanOffset[c] - u.uScanSlope[c] * d[c]), 0), g = print ** gamma;
+        return g > clip ? clip + (1 - Math.exp((clip - g) / (1 - clip))) * (1 - clip) : g;
+      });
+      const m = u.uScanMatrix, want = scanFinish(goldScan, d, levels);
+      for (let r = 0; r < 3; r++) expect(m[3 * r] * v[0] + m[3 * r + 1] * v[1] + m[3 * r + 2] * v[2]).toBeCloseTo(want[r], 9);
     }
   });
 });
@@ -121,6 +167,17 @@ describe('Film Scan in recipes', () => {
     }
     expect(canScanFilm(defaultRecipe())).toBe(false);
     expect(canScanFilm({ ...gold, lookEnabled: false })).toBe(false);
+  });
+
+  it('saves Auto levels, carries it with the Look in Copy settings and presets, and opens anything else as off', () => {
+    const auto = { ...gold, filmOutput: 'scan' as const, scanAuto: true as const };
+    expect(normalizeRecipe(JSON.parse(JSON.stringify(auto)))!.scanAuto).toBe(true);
+    expect(normalizeRecipe({ ...auto, scanAuto: 'yes' })!.scanAuto).toBeUndefined();
+    expect(normalizeRecipe(JSON.parse(JSON.stringify(gold)))!.scanAuto).toBeUndefined();
+    expect(applyCopiedSettings({ recipe: auto, groups: ['Look'] }, defaultRecipe()).scanAuto).toBe(true);
+    expect(applyCopiedSettings({ recipe: gold, groups: ['Look'] }, auto).scanAuto).toBeUndefined();
+    expect(applyCopiedSettings({ recipe: auto, groups: ['Sharpening'] }, defaultRecipe()).scanAuto).toBeUndefined();
+    expect(applyPreset({ version: 1, id: '00000000-0000-0000-0000-000000000000', name: 'Scan', groups: ['Treatment'], recipe: auto }, defaultRecipe()).scanAuto).toBe(true);
   });
 
   it('saves Scan, opens anything else as Print', () => {

@@ -91,7 +91,9 @@ function hookDraws(engine: Engine) {
     gpu[fn] = (p: unknown, t: { w?: number; h?: number } | null, ...rest: unknown[]) => {
       const c = (engine.gpu as unknown as { clip: { w: number; h: number; tw: number; th: number } | null }).clip;
       const cl = c && t && c.tw === t.w && c.th === t.h ? `[${c.w}x${c.h}]` : '';
-      const n = `${names.get(p) ?? 'other'}${fn === 'drawInstanced' ? '(inst)' : ''}@${t?.w ?? 'screen'}x${t?.h ?? ''}${cl}`;
+      // Programs compiled later (Auto levels' scanAutoP) are named when first drawn.
+      if (!names.has(p)) names.set(p, Object.entries(engine).find(([, v]) => v === p)?.[0] ?? 'other');
+      const n = `${names.get(p)}${fn === 'drawInstanced' ? '(inst)' : ''}@${t?.w ?? 'screen'}x${t?.h ?? ''}${cl}`;
       draws[n] = (draws[n] ?? 0) + 1;
       if (!passTiming) return orig(p, t, ...rest);
       const gl = engine.gpu.gl;

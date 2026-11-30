@@ -33,6 +33,15 @@ uniform vec3 uFilmDonorDref;
 uniform vec3 uFilmReceiverK;
 uniform vec3 uFilmReceiverCref;
 uniform vec3 uFilmDmax;
+// A scanned colour negative (Film Scan, engine/filmscan.ts): LUT B holds the balanced scanner
+// density, finished here. negadoctor's corrected density is uScanOffset - uScanSlope·d (Auto
+// levels' a·d + b folded in, filmscan.ts scanUniforms); uScanTone is its print exposure, black,
+// paper grade and gloss; uScanMatrix the scanner channels to linear Rec.2020, row-major (v * M).
+uniform float uFilmScan;
+uniform vec3 uScanSlope;
+uniform vec3 uScanOffset;
+uniform vec4 uScanTone;
+uniform mat3 uScanMatrix;
 
 vec3 filmAt(int r, int g, int b) { return texelFetch(FILM_TEX, ivec3(r, g, b), 0).rgb; }
 
@@ -87,12 +96,32 @@ vec3 filmCorrection(vec3 e) {
   return uFilmM * filmSilver(e);
 }
 
-// sf_sim_develop with the correction, then LUT B: the print, sRGB-encoded Rec.2020.
-vec3 filmDevelop(vec3 e, vec3 corr) {
+// The scan from LUT B's balanced density (filmscan.ts scanFinish): Auto levels and darktable's
+// negadoctor per channel, the matrix, then the sRGB curve on linear Rec.2020 (scanEncode).
+vec3 scanFinish(vec3 d) {
+  vec3 corrected = uScanOffset - uScanSlope * d;
+  vec3 print = max(uScanTone.y - uScanTone.x * exp2(corrected * 3.321928094887362), 0.0);
+  vec3 g = pow(print, vec3(uScanTone.z));
+  float clip = uScanTone.w, comp = 1.0 - clip;
+  vec3 v = mix(g, clip + (1.0 - exp((clip - g) / comp)) * comp, step(clip, g));
+  vec3 l = v * uScanMatrix, a = abs(l);
+  vec3 enc = mix(12.92 * a, 1.055 * pow(a, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, a));
+  return sign(l) * enc;
+}
+
+// sf_sim_develop with the correction, then LUT B (film.ts filmLatticeB): the print, or a scanned
+// film's balanced density (Auto levels' prescan reads this, scanauto.frag.glsl).
+vec3 filmLatticeB(vec3 e, vec3 corr) {
   if (uFilmCouplers.w > 0.5) corr = corr * (uFilmReceiverK + uFilmReceiverCref) / (uFilmReceiverK + corr);
   vec3 x = e - corr;
   vec3 d = vec3(filmCurve(x.r, 0, 0), filmCurve(x.g, 0, 1), filmCurve(x.b, 0, 2));
   return filmTetra((d - uFilmDensityLo) / (uFilmDensityHi - uFilmDensityLo), uFilmN);
+}
+
+// The print, sRGB-encoded Rec.2020; a scanned film's finished here.
+vec3 filmDevelop(vec3 e, vec3 corr) {
+  vec3 b = filmLatticeB(e, corr);
+  return uFilmScan > 0.5 ? scanFinish(b) : b;
 }
 
 vec3 stageFilm(vec3 x) {

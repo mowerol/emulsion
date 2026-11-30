@@ -102,11 +102,13 @@ export async function loadLut(file: string): Promise<LoadedLut | null> {
     inFlight.set(file, (async () => {
       try {
         if (file.startsWith(FILM_SCAN_PREFIX)) {
-          // A scanned film: the printed film's lattice A, and lattice B built from its scan data.
+          // A scanned film: the printed film's lattice A, lattice B (the balanced scanner density)
+          // built from its scan data, and the data the shader finishes the scan with.
           const name = file.slice(FILM_SCAN_PREFIX.length);
           const [printed, scan] = await Promise.all([loadLut(`film/${name}`), get(base + encodeURI(`${FILM_SCAN_PREFIX}${name.replace(/\.film$/, '.json')}`), 'text')]);
           if (!printed?.film) throw new Error(`${file}: the film did not load`);
-          const film = { ...printed.film, b: scanLattice(JSON.parse(scan as string) as FilmScanData, printed.film.meta.densityB, printed.film.meta.n) };
+          const data = JSON.parse(scan as string) as FilmScanData;
+          const film = { ...printed.film, b: scanLattice(data, printed.film.meta.densityB, printed.film.meta.n), scan: data };
           luts.set(file, { level: film.meta.n, data: film.a, film, id: ++ids, eightBit: false });
         } else if (file.startsWith(FUJI_LUT_PREFIX)) {
           luts.set(file, await bakeFuji(JSON.parse(file.slice(FUJI_LUT_PREFIX.length)) as FujiLutKey));

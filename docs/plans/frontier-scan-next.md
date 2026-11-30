@@ -4,6 +4,28 @@ Plan of 30 November 2026. It builds on Film Scan (branch `film-scan`, `f206e29`;
 
 **Sourcing.** Everything here comes from Fujifilm's published patents (implemented from their text), darktable's negadoctor, spektrafilm's data, and our own reference scenes. No vendor software, binaries, decompiled code or extracted tables are used. Where a patent gives no value, this plan proposes a grounded default and marks it **our choice**. Those defaults need Oli's OK before they ship (see the questions at the end).
 
+## Status (30 November)
+
+**Part 1 built** on branch `feat/scan-auto` (from `film-scan`). Oli's answers to the questions at the end: the label **Auto levels** as an Off/On toggle; measuring at Exposure 0 and as-shot white balance; the our-choice defaults as proposed.
+
+What the patents' text changed (read in full while building; Oli chose both options on 30 November):
+
+- **US6665434 has two corrections, not one.** Its grey-axis fit (steps 160–192) is pooled over the roll and corrects the film and its processing, which Film Scan's per-stock grey balance already does. The per-frame correction is the light-source correction C = α·HL (steps 102–126, 216), applied after the grey balance and gated by T and H. So Auto applies C as a per-channel offset (a = 1) and does not fit slopes; the slope clamp is not needed. A light source's colour is a log-exposure shift per channel, which after the grey balance is a density offset.
+- **Small casts stay.** Below the gate (H < 0.15 D on the plane, about 0.18 D in one channel) a frame is left alone, as the patent leaves daylight frames. The plan's check of a +0.1 D cast became two checks: a +0.4 D cast is removed within 0.01 D, and a +0.1 D cast is kept.
+- **The highlight and shadow points** of US6160634 (and its k1:k2:k3 weights, which combine its roll-accumulated, per-frame and standardised detectors) were only needed for the grey-axis fit, so they are not used. The highlight pixels of US6665434's step 106 are the top 5 % of the grey candidates in 0.05 D bins.
+- **Mid grey across a bracket** stays within 2.8 8-bit steps from −2 to +2 stops (Gold 200), not one: the patent levels the frame's mean density, and the film's toe and shoulder bend the relation between mean density and mid grey. Without Auto the same bracket moves mid grey by 20 to 60 steps.
+
+Every our-choice value and the deviations are in the `scanauto.ts` header and `NOTICE.md`.
+
+Results:
+
+- **Split lattice.** The engine renders today's Scan unchanged: the split against the old lattice differs by at most 1 code value (rounding). The lattice is now within 0.016 of an 8-bit step of the scan computed directly (0.37 before), as density interpolates better than the finished scan. `engineFilmScan` is 1.52 against the exact reference, for the old lattice as well; the remaining error is in the output stage on one saturated magenta. The shader's finish matches the reference to 1.7e-5 relative.
+- **negadoctor in the shader is analytic.** `develop-cost.ts ?scan`, the finish chained 8 times: analytic 58.4–60.6 ms, lattice alone 58.1–60.1 ms, a baked 256-point curve 62.9–64.6 ms (its texel fetches depend on each other). The curve would also only approximate the formula.
+- **Stock constants** (11 films): Lth 10.5–13.1 on the 0–100 scale, the neutral floor 3.6–8.5, hue tolerance 7.4–10°, Dpr 0.75–0.85 D.
+- **Probe `?scanauto`:** GPU prescan within 7e-7 D of the reference, levels within 3e-7; the engine with Auto on within 1.4–2.1 8-bit steps of film.ts (1.2–1.5 with Auto off; the worst are dark values, from the output stage); 0 measurements across Exposure and white balance changes.
+- **`npm run check`** passes (1325 tests, 177 Rust).
+- **In-app timing** (`tools/perf/inapp.mjs`, `CATALOG=real FILL=22000`, X-T30 II RAF 1OKK6594 on Gold 200 Scan, sliders and combo). Auto on: Exposure 49.4 fps (controls 57.1, worst frame 107 ms), Texture 47.2 (56.8, 137 ms), Dehaze 45.8 (53.5, 80 ms), comboExposure 50.7 (56.3, 65 ms) fail; comboTexture 54 (60, 18 ms) and comboDehaze 55.9 (59.9, 19 ms) pass. Auto off on the same photo fails the same four by the same margins (51.9, 49.4, 44.6, 50.3 fps; worst frames 91, 120, 98, 80 ms), so they are not Auto's: the controls' misses are main-thread long tasks of 70–100 ms in the first drags while the engine (in its worker) takes 0 ms of that thread. With the engine on the page (`VITE_ENGINE=main`) no drag drew the prescan (`scanAutoP@128x128` absent from every drag's draws): Exposure, white balance and the other sliders never measure again.
+
 ## Decisions (Oli, 30 November)
 
 1. **Auto acts on the negative**, as a lab does: it corrects the scanned negative's density, between the grey balance and the inversion. Emulsion's Exposure and white balance stay as they are, on the scene before the film.

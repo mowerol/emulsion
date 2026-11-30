@@ -77,10 +77,12 @@ import { autoContrast, blendMask, deconvolve } from '../../src/engine/capture';
 import { labL, labShiftL } from '../../src/engine/lab';
 import { clarityLogInput, logLightness, logShift, lumY } from '../../src/engine/detaillog';
 import { LUT_UNIT } from '../../src/engine/params';
-import { loadLut, setLooksBase } from '../../src/engine/lutstore';
+import { loadLut, provideLut, setLooksBase } from '../../src/engine/lutstore';
 import { tetrahedral, textureData, type Clut } from '../../src/engine/lut3d';
 import { PACKS, customLookId, lookFile, recipeLookFile, registerCustomLook, stockForPack, withLook } from '../../src/film/looks';
-import { scanEncode, scanPixel, type FilmScanData } from '../../src/engine/filmscan';
+import { scanEncode, scanFinish, scanPixel, scanUniforms, type FilmScanData } from '../../src/engine/filmscan';
+import { COLORCHECKER, scanAuto, scanSample, SCAN_AUTO_SIZE } from '../../src/engine/scanauto';
+import { stockOf } from '../../src/engine/scanautogpu';
 import { filmCorrection, filmDensity, filmExposure, filmPrint, filmPrintBlend, filmTextureData, filmUniforms } from '../../src/engine/film';
 import { filmEdgesGain, filmStructureLight } from '../../src/engine/filmdev';
 import { scatterImage, SCATTER_DEFAULTS } from '../../src/engine/scatter';
@@ -535,11 +537,114 @@ async function probeFilm(eng: Engine) {
     filmPrint(scanned, c).forEach((v, k) => { latticeWorst = Math.max(latticeWorst, Math.abs(v - direct[k]) * 255); });
   }
   out.scanLatticeWorst8bit = latticeWorst;
+  // The scan's finish in the shader (negadoctor, the matrix, the encoding after lattice B's
+  // balanced density) against film.ts, alone and with Auto levels' a·d + b.
+  const scanTex = eng.gpu.lutTexture(filmTextureData(scanned).data, scanned.meta.n, false, 2 * scanned.meta.n + 1, true);
+  eng.gpu.bind3d(LUT_UNIT, scanTex);
+  eng.gpu.scratch();
+  const levels = { a: [1.06, 1, 0.95] as Vec3, b: [0.04, -0.15, 0.09] as Vec3 };
+  out.scanStage = probeStage(eng, includes, 'stageFilm(c)', inputs, {
+    off: { uniforms: { ...base, uLutTex: LUT_UNIT, uFilmTex: LUT_UNIT, ...filmUniforms(scanned, 1) }, ref: (c: Vec3) => filmPrint(scanned, c) },
+    levels: { uniforms: { ...base, uLutTex: LUT_UNIT, uFilmTex: LUT_UNIT, ...filmUniforms(scanned, 1), ...scanUniforms(scanned.scan!, levels) }, ref: (c: Vec3) => filmPrint(scanned, c, levels) },
+  });
+  eng.gpu.gl.deleteTexture(scanTex);
+  // Today's Scan through the whole engine (lattice B holding the finished, encoded scan, as before
+  // the split) against the split, pixel for pixel: the split must not change the render.
+  const scanFile = recipeLookFile(scanRecipe)!;
+  const splitLut = (await loadLut(scanFile))!;
+  const splitPx = eng.readPixels(src, scanRecipe, w, h, 1).slice();
+  const finished = new Float32Array(scanned.b.length);
+  for (let i = 0; i < finished.length; i += 3) {
+    const v = scanFinish(scanned.scan!, [scanned.b[i], scanned.b[i + 1], scanned.b[i + 2]]).map(scanEncode);
+    finished.set(v, i);
+  }
+  provideLut(scanFile, { ...splitLut, id: splitLut.id + 100000, film: { ...scanned, b: finished, scan: undefined } });
+  const beforePx = eng.readPixels(src, scanRecipe, w, h, 1).slice();
+  provideLut(scanFile, splitLut);
+  let splitWorst = 0;
+  COLOURS.forEach((_, i) => { const o = 4 * (4 * w + i * P + 4); for (let k = 0; k < 3; k++) splitWorst = Math.max(splitWorst, Math.abs(splitPx[o + k] - beforePx[o + k])); });
+  out.engineScanSplitVsBefore8bit = splitWorst;
+  out.engineScanBefore = compare(beforePx, c => filmPrint(scanned, c));
   for (const blacks of [-60, 60]) out[`engineFilmBlacks${blacks}`] = compare(eng.readPixels(src, { ...filmRecipe, blacks }, w, h, 1), c => blacksPrint(filmPrint(film, c), blacks));
   // Diagnosis: the film recipe at Amount 0 against the neutral render, pixel for pixel.
   const n0 = eng.readPixels(src, plain, w, h, 1).slice(), f0 = eng.readPixels(src, { ...filmRecipe, lookAmount: 0 }, w, h, 1).slice();
   out.neutralAll = compare(n0, c => toneProfileRgb(c, 0, 0) as Vec3, false).errors;
   out.amount0VsNeutral = COLOURS.map((_, i) => { const o = 4 * (4 * w + i * P + 4); return [0, 1, 2].map(k => f0[o + k] - n0[o + k]); });
+  out.glError = eng.gpu.gl.getError();
+  return out;
+}
+
+/**
+ * Auto levels (?scanauto, docs/plans/frontier-scan-next.md): on 128 × 128 test photos (each texel
+ * one prescan sample), the GPU prescan's balanced densities against engine/scanauto.ts scanSample,
+ * its levels against scanAuto on those, the whole engine with Auto on against film.ts with the
+ * levels, and the number of measurements across Exposure and white balance changes (none).
+ */
+async function probeScanAuto(eng: Engine) {
+  const out: Record<string, unknown> = {};
+  const N = SCAN_AUTO_SIZE;
+  const halfOf = (v: number) => { const f = new Float32Array([v]), i = new Uint32Array(f.buffer)[0]; const s = (i >>> 16) & 0x8000, e = ((i >>> 23) & 255) - 112, m = i & 0x7fffff;
+    return e <= 0 ? s : e >= 31 ? s | 0x7c00 : s | (e << 10) | Math.round(m / 8192); };
+  const floatOf = (h: number) => { const e = (h >> 10) & 31, m = h & 1023, s = h & 0x8000 ? -1 : 1; return e === 0 ? s * m * 2 ** -24 : s * (1 + m / 1024) * 2 ** (e - 15); };
+  const grey = (x: number): Vec3 => { const v = 0.031 * (0.9 / 0.031) ** (x / (N - 1)); return [v, v, v]; };
+  const scenes: Record<string, { scene: (x: number, y: number) => Vec3; light?: Vec3 }> = {
+    // Greys, ColorChecker patches and a gradient: daylight, two stops under, and warm light.
+    chart: { scene: (x, y) => (y < N / 2 ? grey(x) : COLORCHECKER[Math.floor(x / (N / 6)) + 6 * Math.floor((y - N / 2) / (N / 8)) % 24] ?? grey(x)) },
+    under: { scene: (x, y) => grey(x).map(v => v * (0.25 + 0.0 * y)) as Vec3 },
+    tungsten: { scene: (x) => grey(x), light: [1.6, 1, 0.6] },
+    green: { scene: (x, y) => (y < 0.7 * N ? COLORCHECKER[13] : y < 0.9 * N ? COLORCHECKER[2] : grey(x)) },
+  };
+  const base = { ...defaultRecipe('neutral', 'straight'), grain: 0, sharpen: 0, captureSharpening: 0 };
+  const recipe = { ...withLook(base, 'film', 'gold200'), filmOutput: 'scan' as const, scanAuto: true as const };
+  await eng.prepare(recipe);
+  const scanned = (await loadLut(recipeLookFile(recipe)!))!.film!;
+  const stock = stockOf(scanned);
+  out.stock = stock;
+  const display = (print: Vec3) => mulVec(REC2020_TO_SRGB, print.map(srgbEotf) as Vec3).map(v => 255 * srgbOetf(Math.min(1, Math.max(0, v))));
+  for (const [name, { scene, light = [1, 1, 1] }] of Object.entries(scenes)) {
+    const data = new Uint16Array(N * N * 4), light3: Vec3[] = [];
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+      const v = scene(x, y).map((c, k) => c * light[k]);
+      data.set([halfOf(v[0]), halfOf(v[1]), halfOf(v[2]), halfOf(1)], 4 * (y * N + x));
+      light3.push([floatOf(data[4 * (y * N + x)]), floatOf(data[4 * (y * N + x) + 1]), floatOf(data[4 * (y * N + x) + 2])]);
+    }
+    const src = eng.sourceFromHalf({ width: N, height: N, mode: InputMode.SceneLinear, white: null, lens: null, camera: null, frame: null, fullWidth: N, fullHeight: N, data });
+    const lane = () => (eng as unknown as { L: { scanAuto: import('../../src/engine/scanautogpu').ScanAutoGpu | null } }).L.scanAuto;
+    const px = eng.readPixels(src, recipe, N, N, 1).slice();
+    const gpu = lane()!;
+    const samples = gpu.samples!;
+    const ref = new Float32Array(N * N * 3);
+    light3.forEach((v, i) => ref.set(scanSample(scanned, v), 3 * i));
+    let worstD = 0;
+    for (let i = 0; i < ref.length; i++) worstD = Math.max(worstD, Math.abs(ref[i] - samples[i]));
+    const gpuLevels = scanAuto(samples, N, N, stock), refLevels = scanAuto(ref, N, N, stock);
+    const worstB = Math.max(...gpuLevels.b.map((b, c) => Math.abs(b - refLevels.b[c])));
+    // The whole engine with Auto on, against film.ts with the GPU's levels (the output stage after).
+    let worst8 = 0, skipped = 0, at: unknown = null;
+    for (let i = 0; i < N * N; i += 37) {
+      const want = display(filmPrint(scanned, light3[i], gpuLevels));
+      const lin = mulVec(REC2020_TO_SRGB, filmPrint(scanned, light3[i], gpuLevels).map(srgbEotf) as Vec3);
+      if (lin.some(v => v < -1e-3 || v > 1.001)) { skipped++; continue; }
+      for (let k = 0; k < 3; k++) if (Math.abs(px[4 * i + k] - want[k]) > worst8) { worst8 = Math.abs(px[4 * i + k] - want[k]); at = { light: light3[i], channel: k, want: want[k], got: px[4 * i + k] }; }
+    }
+    // Exposure and white balance drags reuse the measurement.
+    const before = gpu.analyses;
+    for (const exposure of [0.3, -0.7, 1.2]) eng.readPixels(src, { ...recipe, exposure }, N, N, 1);
+    for (const temperature of [4500, 7000]) eng.readPixels(src, { ...recipe, wb: { temperature, tint: 0 } }, N, N, 1);
+    const offPx = eng.readPixels(src, { ...recipe, scanAuto: undefined }, N, N, 1);
+    let offWorst = 0;
+    for (let i = 0; i < N * N; i += 37) {
+      const want = display(filmPrint(scanned, light3[i]));
+      const lin = mulVec(REC2020_TO_SRGB, filmPrint(scanned, light3[i]).map(srgbEotf) as Vec3);
+      if (!lin.some(v => v < -1e-3 || v > 1.001)) for (let k = 0; k < 3; k++) offWorst = Math.max(offWorst, Math.abs(offPx[4 * i + k] - want[k]));
+    }
+    out[name] = {
+      samplesWorstD: worstD, levelsWorstB: worstB, gpu: { b: gpuLevels.b, alpha: gpuLevels.alpha, t: gpuLevels.t, h: gpuLevels.h, candidates: gpuLevels.candidates, shift: gpuLevels.shift },
+      ref: { b: refLevels.b, alpha: refLevels.alpha }, engineWorst8bit: worst8, at, skipped, engineOffWorst8bit: offWorst,
+      analysesOnDrags: gpu.analyses - before,
+    };
+    eng.release(src);
+  }
   out.glError = eng.gpu.gl.getError();
   return out;
 }
@@ -2884,6 +2989,8 @@ try {
         // Two cameras, each named the EXIF way and the LibRaw way, so the camera filter lists two.
         capture: { camera: ['OM Digital Solutions OM-3', 'Olympus OM-3', 'FUJIFILM X-T30 II', 'Fujifilm X-T30 II'][i % 4], date: null },
       }));
+      // &scan: the active photo on Gold 200 scanned with Auto levels, to show the Look section's Development rows.
+      if (new URLSearchParams(location.search).has('scan')) many[1].recipe = { ...withLook(defaultRecipe(), 'film', 'gold200'), filmOutput: 'scan', scanAuto: true };
       useApp.setState({ photos: many, folder: { root: '/probe/Portugal', name: 'Portugal', unreadable: 0 }, view: 'develop', active: 1, selected: new Set([many[1].path]),
         filter: { ...NO_FILTER, edit: 'edited', flags: new URLSearchParams(location.search).has('flags') ? ['pick', 'none'] : [], labels: [], camera: new URLSearchParams(location.search).has('camera') ? 'OM System OM-3' : '' } });
       const params = new URLSearchParams(location.search);
@@ -3370,6 +3477,21 @@ if (photoArg) {
     eng.release(full);eng.release(preview);eng.dispose();
   }catch(e){out.error=String(e)+(e instanceof Error?e.stack:'');}
   const pre=document.createElement('pre');pre.id='region';pre.textContent=JSON.stringify(out);document.body.append(pre);
+})();
+
+// ?scanauto: Auto levels (probeScanAuto), in <pre id="scanauto">.
+(async () => {
+  if (!new URLSearchParams(location.search).has('scanauto')) return;
+  let res: unknown;
+  try {
+    res = await probeScanAuto(new Engine(document.createElement('canvas')));
+  } catch (e) {
+    res = { error: String(e), stack: (e as Error).stack };
+  }
+  const pre = document.createElement('pre');
+  pre.id = 'scanauto';
+  pre.textContent = JSON.stringify(res);
+  document.body.append(pre);
 })();
 
 // ?film: the Film stage (probeFilm), in <pre id="film">.

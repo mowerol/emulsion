@@ -12,7 +12,9 @@
 // the measured image tolerance; tools/spektrabake/README.md); the input is Emulsion's linear Rec.2020 with a D65 white through the engine's
 // own Rec.2020 setters, not darktable's D50-adapted working profile; each pixel's couplers act on
 // itself here, as spektrafilm's LUT mode does, and their spread is Film edges (engine/filmdev.ts).
-// A slide (`scan`) is scanned directly: lattice B maps film density to the scan.
+// A slide (`scan`) is scanned directly: lattice B maps film density to the scan. A colour negative
+// scanned (Film Scan, engine/filmscan.ts) has `scan`: its lattice B holds the balanced scanner
+// density, which filmDevelop finishes (Auto levels, negadoctor, the matrix, the encoding).
 // Emulsion's positive Whites (its print stretch, adaptivetone.ts) and Blacks (blacks.ts, RawTherapee's
 // Exposure Black) act on the stock's finished print, as they do on the camera profile's; spektrafilm
 // has no such controls (agreed with Oli, 2026-11-28).
@@ -21,6 +23,7 @@
 import type { Vec3 } from '../film/stocks';
 import { blacksPrint } from './blacks';
 import { adaptiveWhiteValue } from './adaptivetone';
+import { LEVELS_OFF, scanEncode, scanFinish, scanUniforms, type ScanFinish, type ScanLevels } from './filmscan';
 
 /** What a .film file's JSON holds (tools/spektrabake/main.c cmd_bake). */
 export interface FilmMeta {
@@ -68,6 +71,8 @@ export interface FilmData {
   /** LUT A then LUT B, n^3 x RGB each, red fastest. */
   a: Float32Array;
   b: Float32Array;
+  /** A scanned colour negative (Film Scan): lattice B holds the balanced density, finished with this. */
+  scan?: ScanFinish;
 }
 
 export const FILM_CURVE_POINTS = 256;
@@ -172,16 +177,25 @@ export function filmDensity(f: FilmData, e: Vec3, corr: Vec3): Vec3 {
   }) as Vec3;
 }
 
-/** sf_sim_develop with a correction, then print and scan (LUT B): the sRGB-encoded Rec.2020 print. */
-export function filmDevelop(f: FilmData, e: Vec3, corr: Vec3): Vec3 {
+/** LUT B on the film's density: the print, or a scanned film's balanced density. */
+export function filmLatticeB(f: FilmData, density: Vec3): Vec3 {
   const { lo, hi } = f.meta.densityB;
-  return tetra(f.b, f.meta.n, filmDensity(f, e, corr).map((d, k) => (d - lo[k]) / (hi[k] - lo[k])) as Vec3);
+  return tetra(f.b, f.meta.n, density.map((d, k) => (d - lo[k]) / (hi[k] - lo[k])) as Vec3);
+}
+
+/**
+ * sf_sim_develop with a correction, then print and scan (LUT B): the sRGB-encoded Rec.2020 print.
+ * A scanned film's LUT B gives the balanced density, finished here with Auto levels' `levels`.
+ */
+export function filmDevelop(f: FilmData, e: Vec3, corr: Vec3, levels: ScanLevels = LEVELS_OFF): Vec3 {
+  const b = filmLatticeB(f, filmDensity(f, e, corr));
+  return f.scan ? scanFinish(f.scan, b, levels).map(scanEncode) as Vec3 : b;
 }
 
 /** The Film stage on one pixel, couplers per pixel: scene light to the print. */
-export function filmPrint(f: FilmData, x: Vec3): Vec3 {
+export function filmPrint(f: FilmData, x: Vec3, levels: ScanLevels = LEVELS_OFF): Vec3 {
   const e = filmExposure(f, x);
-  return filmDevelop(f, e, filmCorrection(f, e));
+  return filmDevelop(f, e, filmCorrection(f, e), levels);
 }
 
 /**
@@ -215,5 +229,6 @@ export function filmUniforms(f: FilmData, amount: number) {
     uFilmReceiverK: c.receiverK,
     uFilmReceiverCref: c.receiverCref,
     uFilmDmax: c.dmax,
+    ...(f.scan ? scanUniforms(f.scan) : { uFilmScan: 0 }),
   };
 }

@@ -45,6 +45,8 @@ import { GLOW_SIGMA, HALATION_SIGMA, blurPlan, pyramidFor, type Pyramid } from '
 import { MASK_SIGMA } from './toneequalizer';
 import { adaptiveToneTransform, type ToneAnalysis } from './adaptivetone';
 import { AdaptiveToneGpu } from './adaptivetonegpu';
+import { ScanAutoGpu } from './scanautogpu';
+import { scanUniforms, type ScanLevels } from './filmscan';
 import { ANALYSIS_MAX, SQRT_EPS, ambientLight, minTransmission, windows } from './dehaze';
 import { GAMMAS, LOG_GAMMAS, clarityScale, levelSize, numLevels } from './locallaplacian';
 import { amountScales, scales, regionFineScales, isRegionCoarse } from './equalizer';
@@ -245,7 +247,7 @@ const TEXTURE_STAGE = uniformsOf('stages/texture.glsl').concat('uTextureMix');
 const BEFORE_TEXTURE_LOG = ['stages/input.glsl', 'stages/dehaze.glsl'].flatMap(uniformsOf).concat('uSharp', 'uStore', 'uDehazeKey');
 const TEXTURE_INPUT = TEXTURE_STAGE.filter(k => k !== 'uTextureMix');
 const COLOR_STAGE = uniformsOf('stages/colorequal.glsl');
-const BEFORE_CLARITY = ['stages/colorbalance.glsl', 'stages/lens.glsl', 'stages/tone.glsl', 'stages/blacks.glsl', 'stages/lut.glsl'].flatMap(uniformsOf).concat('uFilmKey', 'uFilmAmount', 'uHalCol', 'uLutId', ...OPTICS_STAGE);
+const BEFORE_CLARITY = ['stages/colorbalance.glsl', 'stages/lens.glsl', 'stages/tone.glsl', 'stages/blacks.glsl', 'stages/lut.glsl'].flatMap(uniformsOf).concat('uFilmKey', 'uFilmAmount', 'uScanSlope', 'uScanOffset', 'uHalCol', 'uLutId', ...OPTICS_STAGE);
 // The light the film stage sees (Film structure's input, tap 15) after the colour stage: grey mixer,
 // colour balance, vignette and the original optics. Tone is there for its inverse (camera JPEGs).
 const BEFORE_FILM = ['stages/greymix.glsl', 'stages/colorbalance.glsl', 'stages/lens.glsl', 'stages/tone.glsl'].flatMap(uniformsOf).concat('uHalCol', ...OPTICS_STAGE);
@@ -265,6 +267,8 @@ const maskGlowInstances = (u: Uniforms): MaskedGlow[] => {
  */
 interface Products {
   toneAnalysis?: ToneAnalysis;
+  /** Auto levels on a scanned film, measured on the whole photo (engine/scanautogpu.ts). */
+  scanLevels?: ScanLevels;
   maskedAmbient?: Map<number, { A0: [number, number, number]; distanceMax: number }>;
   mask?: WebGLTexture;
   texture?: Map<number, { target: Target; source: Source }>;
@@ -327,6 +331,7 @@ type ColorCache = Pick<Lane, 'ce' | 'ceScene' | 'ceMade' | 'ceLookMade'>;
  */
 class Lane {
   adaptiveTone: AdaptiveToneGpu | null = null;
+  scanAuto: ScanAutoGpu | null = null;
   textureBoundaries = new Map<number, { target: Target; source: Source }>();
   clarityBoundaries = new Map<number, ClarityBoundary>();
   stack: MaskStack;
@@ -476,6 +481,9 @@ export class Engine {
   /** During a region render, what it takes from the whole photo. */
   private inject: Products | null = null;
   private toneAnalysisP: Program;
+  /** Auto levels' prescan (scanauto.frag.glsl), compiled when first used. */
+  private scanAutoP: Program | null = null;
+  private scanAutoProgram = () => this.scanAutoP ??= this.gpu.program(SHADERS.vertex, SHADERS.scanauto);
   private regionProductsSource: WebGLTexture | null = null;
   private regionP: Program;
   private viewSourceP: Program;
@@ -854,6 +862,7 @@ export class Engine {
     L.ceDelta = L.ceDeltaMade = null;
     L.lls.clear();
     L.adaptiveTone?.dispose(); L.adaptiveTone = null;
+    L.scanAuto?.dispose(); L.scanAuto = null;
     L.refiner.release();
     L.stack.release();
     L.brushes.reset();
@@ -3439,8 +3448,17 @@ export class Engine {
     // Haze removal needs 32-bit targets that filter.
     const maskTex = this.inject?.mask ?? this.L.stack.texture;
     // Made before any binding: creating a texture can disturb one (see Gpu.scratch).
-    // Film version 2's tables are read at float32 (Gpu.lutTexture precise); version 1 keeps half floats.
-    const lutTex = look ? this.lutTexture(look, !!look.film && recipe?.filmVersion === 2) : null;
+    // Film version 2's tables are read at float32 (Gpu.lutTexture precise); version 1 keeps half
+    // floats. A scanned film's lattice B holds density, which the shader's inversion steepens, so it
+    // is always float32.
+    const lutTex = look ? this.lutTexture(look, !!look.film && (recipe?.filmVersion === 2 || !!look.film.scan)) : null;
+    // Auto levels on a scanned film: the whole photo's prescan, as the camera exposed it, levels the
+    // negative before the inversion (engine/scanauto.ts); a region render takes the whole photo's.
+    if (look?.film?.scan && lutTex && recipe?.scanAuto && !opts.compare) {
+      const levels = this.inject?.scanLevels ?? (this.L.scanAuto ??= new ScanAutoGpu(g, this.scanAutoProgram)).analyze(src.tex, u, look.film, look.id, lutTex);
+      Object.assign(u, scanUniforms(look.film.scan, levels));
+      if (opts.products) opts.products.scanLevels = { a: levels.a, b: levels.b };
+    }
     // Haze removal needs 32-bit targets that filter.
     const photoDehaze = u.uDehazeOn === 1 && g.hdr && g.float32 && !picking;
     if (dehazeJobs.length) {
