@@ -180,6 +180,16 @@ describe('Film Scan in recipes', () => {
     expect(applyPreset({ version: 1, id: '00000000-0000-0000-0000-000000000000', name: 'Scan', groups: ['Treatment'], recipe: auto }, defaultRecipe()).scanAuto).toBe(true);
   });
 
+  it('saves Hypertone, carries it with the Look, and opens anything else as off', () => {
+    const ht = { ...gold, filmOutput: 'scan' as const, scanHypertone: 60 };
+    expect(normalizeRecipe(JSON.parse(JSON.stringify(ht)))!.scanHypertone).toBe(60);
+    expect(normalizeRecipe({ ...ht, scanHypertone: 250 })!.scanHypertone).toBe(100);
+    for (const bad of [0, -5, '60', null]) expect(normalizeRecipe({ ...ht, scanHypertone: bad })!.scanHypertone).toBeUndefined();
+    expect(applyCopiedSettings({ recipe: ht, groups: ['Look'] }, defaultRecipe()).scanHypertone).toBe(60);
+    expect(applyCopiedSettings({ recipe: ht, groups: ['Sharpening'] }, defaultRecipe()).scanHypertone).toBeUndefined();
+    expect(applyPreset({ version: 1, id: '00000000-0000-0000-0000-000000000000', name: 'Scan', groups: ['Treatment'], recipe: ht }, defaultRecipe()).scanHypertone).toBe(60);
+  });
+
   it('saves Scan, opens anything else as Print', () => {
     expect(normalizeRecipe(JSON.parse(JSON.stringify({ ...gold, filmOutput: 'scan' })))!.filmOutput).toBe('scan');
     expect(normalizeRecipe({ ...gold, filmOutput: 'print' })!.filmOutput).toBeUndefined();

@@ -112,6 +112,7 @@ const FIELD_LABELS: Partial<Record<keyof Recipe, string>> = {
   push: 'Development',
   filmOutput: 'Print or scan',
   scanAuto: 'Auto levels',
+  scanHypertone: 'Hypertone',
   scanner: 'Scanner finish',
   scannerFromLook: 'Scanner finish source',
   curve: 'Tone curve',

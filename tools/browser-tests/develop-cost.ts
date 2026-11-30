@@ -70,6 +70,13 @@ const SCAN_VARIANTS: Record<string, (t: string) => string> = {
     v[c] = a + (s[c] - float(i)) * (b - a);
   }`),
   'scan:latticeOnly': (t) => filmOnly(t).replace('return uFilmScan > 0.5 ? scanFinish(b) : b;', 'return b;'),
+  // ?ht, Hypertone (Part 2): the whole develop pass with the shipped finish, and with one more
+  // bilinear fetch of a blurred luminance and the patent's compression added in density: from the
+  // alpha of Film structure's full-size map (unit 5; Gold 200 sets Film structure 100), or from the
+  // tone equalizer's .b (unit 4; off here, so a 1×1 texture).
+  'ht:plain': (t) => t.replace('vec3 corrected = uScanOffset - uScanSlope * d;', 'vec3 corrected = uScanOffset - uScanSlope * d;\n'),
+  'ht:unit5': (t) => t.replace('uniform sampler2D uFilmStructureTex;', '').replace('vec3 scanFinish(vec3 d) {\n  vec3 corrected = uScanOffset - uScanSlope * d;', 'uniform sampler2D uFilmStructureTex;\nvec3 scanFinish(vec3 d) {\n  vec3 corrected = uScanOffset - uScanSlope * d;\n  float yb = texture(uFilmStructureTex, gl_FragCoord.xy / vec2(textureSize(uFilmStructureTex, 0))).a;\n  corrected += -0.75 * (yb - 0.6);'),
+  'ht:unit4': (t) => t.replace('vec3 corrected = uScanOffset - uScanSlope * d;', 'vec3 corrected = uScanOffset - uScanSlope * d;\n  float yb = texture(uTeqTex, gl_FragCoord.xy / vec2(textureSize(uTeqTex, 0))).b;\n  corrected += -0.75 * (yb - 0.6);'),
 };
 
 async function stubs(list = STUBS, recipe: Recipe = defaultRecipe('neutral', 'straight'), variants: Record<string, (t: string) => string> = COMBOS) {
@@ -116,12 +123,13 @@ async function stubs(list = STUBS, recipe: Recipe = defaultRecipe('neutral', 'st
 }
 
 async function main() {
-  if (location.search.includes('scan')) {
+  if (location.search.includes('scan') || location.search.includes('ht')) {
+    const prefix = location.search.includes('ht') ? 'ht:' : 'scan:';
     setLooksBase('/looks/');
     const recipe: Recipe = { ...withLook(defaultRecipe(), 'film', 'gold200'), filmOutput: 'scan', grain: 0, sharpen: 0, captureSharpening: 0 };
     const runs: Record<string, number>[] = [];
     // Interleaved repeats, so drift in the GPU's clock affects every variant alike.
-    for (let r = 0; r < 3; r++) runs.push(await stubs(Object.keys(SCAN_VARIANTS).map((k): [string, string] => [k, k]), recipe, SCAN_VARIANTS));
+    for (let r = 0; r < 3; r++) runs.push(await stubs(Object.keys(SCAN_VARIANTS).filter(k => k.startsWith(prefix)).map((k): [string, string] => [k, k]), recipe, SCAN_VARIANTS));
     document.body.dataset.result = `PASS: ${JSON.stringify(runs)}`;
     return;
   }

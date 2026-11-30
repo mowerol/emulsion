@@ -42,6 +42,11 @@ uniform vec3 uScanSlope;
 uniform vec3 uScanOffset;
 uniform vec4 uScanTone;
 uniform mat3 uScanMatrix;
+// Hypertone (engine/hypertone.ts): the pixel's blurred luminance minus Y0, from unit 5's alpha
+// (develop.frag.glsl sets it), and the table's slope folded into negadoctor's: k1·α per channel
+// (hypertoneUniforms; 0 when off).
+uniform vec3 uScanHtGain;
+float gScanHt = 0.0;
 
 vec3 filmAt(int r, int g, int b) { return texelFetch(FILM_TEX, ivec3(r, g, b), 0).rgb; }
 
@@ -96,10 +101,10 @@ vec3 filmCorrection(vec3 e) {
   return uFilmM * filmSilver(e);
 }
 
-// The scan from LUT B's balanced density (filmscan.ts scanFinish): Auto levels and darktable's
-// negadoctor per channel, the matrix, then the sRGB curve on linear Rec.2020 (scanEncode).
+// The scan from LUT B's balanced density (filmscan.ts scanFinish): Auto levels, Hypertone and
+// darktable's negadoctor per channel, the matrix, then the sRGB curve on linear Rec.2020 (scanEncode).
 vec3 scanFinish(vec3 d) {
-  vec3 corrected = uScanOffset - uScanSlope * d;
+  vec3 corrected = uScanOffset - uScanSlope * d - uScanHtGain * gScanHt;
   vec3 print = max(uScanTone.y - uScanTone.x * exp2(corrected * 3.321928094887362), 0.0);
   vec3 g = pow(print, vec3(uScanTone.z));
   float clip = uScanTone.w, comp = 1.0 - clip;

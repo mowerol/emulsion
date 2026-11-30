@@ -26,6 +26,18 @@ Results:
 - **`npm run check`** passes (1325 tests, 177 Rust).
 - **In-app timing** (`tools/perf/inapp.mjs`, `CATALOG=real FILL=22000`, X-T30 II RAF 1OKK6594 on Gold 200 Scan, sliders and combo). Auto on: Exposure 49.4 fps (controls 57.1, worst frame 107 ms), Texture 47.2 (56.8, 137 ms), Dehaze 45.8 (53.5, 80 ms), comboExposure 50.7 (56.3, 65 ms) fail; comboTexture 54 (60, 18 ms) and comboDehaze 55.9 (59.9, 19 ms) pass. Auto off on the same photo fails the same four by the same margins (51.9, 49.4, 44.6, 50.3 fps; worst frames 91, 120, 98, 80 ms), so they are not Auto's: the controls' misses are main-thread long tasks of 70–100 ms in the first drags while the engine (in its worker) takes 0 ms of that thread. With the engine on the page (`VITE_ENGINE=main`) no drag drew the prescan (`scanAutoP@128x128` absent from every drag's draws): Exposure, white balance and the other sliders never measure again.
 
+**Part 2 built** on branch `feat/scan-hypertone` (from `feat/scan-auto`), as the Part 2 build plan below describes, with one change: tap 15 renders at the map's size (512 px on the long edge), where the source's mipmaps average it, instead of twice the size averaged 2 × 2.
+
+- **Probe `?hypertone`** (1024 × 682 scene on Gold 200 scanned, Hypertone 100):
+  - The GPU map is within 0.002 D of the reference.
+  - Zoomed regions match the whole render within 1 step, from the full source and from a half-size preview, with Film structure and with a crop.
+  - Slider 0 renders identically to off.
+  - The map is remade on Exposure, not on Hypertone's own slider or Film structure.
+- **Engine against `film.ts`:** within 1.5 steps everywhere except 25 of 5,034 samples on the ColorChecker orange-yellow, up to 4.2 steps (1.5 with Hypertone off), from the output stage on a saturated colour. At 100, Hypertone moves values by up to 138 steps.
+- **In-app timing** (`CATALOG=real FILL=22000`, 1OKK6594.RAF, Gold 200 Scan, Auto on): the Exposure drag runs at about 47 fps (GPU 36–37 ms per frame) with Hypertone 100, against 53 fps (33 ms) with it off in the same session. The other drags are within noise of off. The map adds five small draws per frame. Oli accepted the cost (30 November).
+- **Label:** Oli kept the name Hypertone (30 November).
+- **`npm run check`** passes (1334 tests, 177 Rust).
+
 ## Decisions (Oli, 30 November)
 
 1. **Auto acts on the negative**, as a lab does: it corrects the scanned negative's density, between the grey balance and the inversion. Emulsion's Exposure and white balance stay as they are, on the scene before the film.
@@ -126,6 +138,53 @@ A spatial pass, so it can't go in the lattice.
   - Crop and zoom don't change the result: the blur is in film millimetres, so it scales with the full frame, not the viewport.
   - Preview matches export.
   - The perf bars.
+
+### Part 2 build plan (30 November)
+
+Branch `feat/scan-hypertone` from `feat/scan-auto` (1581703). **Oli's answers (30 November):** the alpha of Film structure's texture (unit 5); one Hypertone slider, with no fl/fd segments; Y0 at the stock's light-skin patch.
+
+**What the patents say, read in full.** Both read in full from Google Patents.
+
+- **US6101273, order and signal.** LUT 12 is transmittance to image density, then LUT 15 (grey balance, brightness, gradation), then MTX 16 (colour). MTX 17 makes the luminance, Y = 0.3R + 0.59G + 0.11B (Eq. 2), or the mean of R, G and B.
+- **US6101273, the blur.** LPF 18 blurs Y "in two-dimensional directions"; its type is not named. Its mask's "diameter of the half-width" is 0.5–2 mm on 135 film (0.3–3 mm acceptable), larger for larger film.
+- **US6101273, the compression.** LUT 19 gives ft = f(α) + fl(αl) + fd(αd) (Eq. 1). f is a straight line of slope α < 0 through Y0, which is "within the range of 0.50 to 0.70 and corresponds to approximately the same image density as the flesh color, preferably 0.6". The scale of Y is never stated.
+  - fl and fd are lines ending at Y0, with a continuous slope there. αl keeps the bright end at or below Ymax′, and αd keeps the dark end at or above Ymin′, where Ymax′ and Ymin′ bound range G of LUT 21. No values are given.
+  - α(DR) is 0 below DRth and clipped at αmax above DRmax (Fig. 8). DR is Ymax − Ymin from the prescan's histogram. No values are given.
+- **US6101273, recombination and rate.** Adder 20 adds LUT 19's output to the colour-corrected signal; one luminance-derived value is implied for R, G and B. The "rate of dynamic range compression" is the slope 1 + α, so rate 1/4 is α = −0.75.
+- **US6987589.** Same chain (LUT 70, MTX 72, luminance from MTX 74). Its blur is an IIR low-pass with no size given. The compressed unsharp signal is subtracted, which is the same operation under its sign convention. Its table keeps the unsharp signal's extremes "within the range between the minimum image density and the maximum image density of an image to be reproduced". No numbers are given.
+
+**The maths (`src/engine/hypertone.ts`, reference and tests).**
+
+1. **Signal.** The levelled negative density d′ = a·d + b (lattice B's balanced density after Auto levels): grey-balanced and levelled like the output of LUT 15, and large where the scene is bright, as the patent's "large signal value, i.e. the bright portion".
+2. **Luminance.** Y = 0.3·d′R + 0.59·d′G + 0.11·d′B (Eq. 2).
+3. **Blur.** A Gaussian whose full width at half maximum is 1 mm on a 36 mm frame (σ = 0.425 mm), over the uncropped photo (`pixelUmFor`, as Film structure uses). The Gaussian is **our choice**, since US6101273 names no filter type.
+4. **Compression.** d″ = d′ + α·(Yblur − Y0), added equally to R, G and B, before negadoctor. Slider 0–100 sets α = −0.75·s/100 (100 = the patent's rate 1/4).
+5. **Y0 (our choice).** The Y of the stock's ColorChecker light-skin patch exposed normally on the film, in the same density, computed at bake time beside Auto's constants. The patent fixes Y0 at flesh density but gives no units, so 0.6 itself can't be used.
+6. **Not used:** fl, fd and the DR gate, because Ymax′, Ymin′, DRth, DRmax and αmax are all unpublished. The slider sets α directly, so the user does the patent's DR gate by eye.
+7. **Deviation, to record in the header.** The patent takes Y after its colour matrix MTX 16. Our 3×3 acts on linear light after negadoctor's paper curve, so it can't precede the blur, and Y comes from the balanced density instead.
+
+**Engine.**
+
+- **Where it lives.** In `filmcore.glsl`, `filmDevelop` gains the blurred Y and adds the compression between lattice B and `scanFinish`. Auto is folded into negadoctor's uniforms, so the term enters as `corrected −= uScanHtGain·(yb − uScanHtY0)`, with the gain = negadoctor's slope × α.
+- **Sampler: the alpha of Film structure's texture (unit 5).** Today the develop pass reads only its .rgb. Both are film-only spatial maps, and when Film structure is on (Spectral Film sets 100) the develop pass already fetches that texel, so Hypertone adds no fetch. With Film structure off, a full-size texture takes unit 5 with .rgb = 0.
+  - **Cost** (`develop-cost.ts ?ht`, 1800 × 1200, 2 runs × 3 interleaved repeats): the shipped finish 57.8–62.3 ms, with the alpha read and compression 57.6–60.6 ms, with a read from unit 4 instead 57.3–59.3 ms. The read is lost in the noise either way, so cost doesn't decide the unit.
+  - **Why not unit 4.** Sharing the tone equalizer's unit would tie Hypertone to an unrelated tool: its map is an atlas when masks use the tone equalizer, and it would have to exist whenever Hypertone does.
+- **Making the map** (`HypertoneGpu`, modelled on `ScanAutoGpu`):
+  1. Tap 15 (the light the film sees, after every scene adjustment) renders the whole uncropped photo at 1024 px on the long side.
+  2. A small pass runs the film to d′ and Y, and box-downsamples to 512 px.
+  3. A separable Gaussian blurs it (σ ≈ 6 px at 512).
+  4. A full-size draw writes the result into unit 5's alpha (`colorMask`), every time Film structure's map or Hypertone's map changes.
+- **Region renders** (zoomed in) take the whole photo's blurred map (`Products`, as `scanLevels` does) and sample it through the region's rectangle, so crop and zoom don't change the result. That also keeps it clear of #81's Fit-versus-100 % scale problem, since the map's resolution is fixed by the frame.
+- **Drags.** Exposure and the scene sliders change Y, so the map is remade during drags. It is about 1/12 of a 1800 × 1200 pass, so it should stay within the bars; checked in the app. Hypertone's own slider only changes the uniform.
+- **Export and thumbnails** run the same map at the export's size, so preview and export agree.
+
+**Recipe and UI.** `scanHypertone?: number` (0–100, absent = 0), a slider under Development shown for Scan only, beside Auto levels. It travels with the Look in presets and Copy settings, and gets the history label "Hypertone".
+
+**Checks.**
+
+- `hypertone.test.ts`: a flat frame is unchanged at Y = Y0 and shifts by α·(Y − Y0) elsewhere; a step edge compresses large areas by the rate 1 + α and leaves fine detail; 0 equals today's Scan exactly; the Gaussian's FWHM is 1 mm at any resolution.
+- Probe `?hypertone`: the GPU map matches the reference; the engine at 0 equals Scan; the same photo at Fit, at 100 % and cropped agrees where it overlaps.
+- In-app timing on a Scan photo with Hypertone 100, sliders and combo, against the bars, and `npm run check`.
 
 ## Questions for Oli
 

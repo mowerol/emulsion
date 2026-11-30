@@ -58,6 +58,7 @@ export function TreatmentControls({ photo, hideAmount = false }: { photo: Photo;
     onAmount={lookAmount => apply(r => ({ ...r, lookAmount }))}
     onFilmOutput={scan => apply(r => ({ ...r, filmOutput: scan ? 'scan' : undefined }), scan ? 'Scan film' : 'Print film')}
     onScanAuto={on => apply(r => ({ ...r, scanAuto: on ? true : undefined }), on ? 'Auto levels on' : 'Auto levels off')}
+    onScanHypertone={v => apply(r => ({ ...r, scanHypertone: v > 0 ? v : undefined }))}
     onRemove={() => apply(r => ({ ...r, lookEnabled: false, lookSnapshot: undefined }))}
     onEdit={edit}
     editLabel={fujiOf(selectedSettings) ? 'Edit Recipe…' : sim ? 'Create Recipe…' : 'Edit…'}
