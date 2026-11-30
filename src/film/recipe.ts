@@ -58,6 +58,8 @@ export interface Recipe {
   lookBlend: LookBlend;
   /** Absent retains the original RGB spatial rendering; 2 uses film-layer processing. */
   filmVersion?: 2;
+  /** A colour negative Spectral Film stock scanned instead of printed (docs/plans/film-scan.md); absent, it is printed. */
+  filmOutput?: 'scan';
   push: Push;
   scanner: ScannerId;
   /** True follows the captured look finish; absent in legacy photos means an explicit scanner choice. */
@@ -180,7 +182,7 @@ export function normalizeColor(input: unknown): ColorAdjust | null {
   return tidyColor({ hue: list(o.hue, -HUE_MAX, HUE_MAX), sat: list(o.sat, -100, 100), bright: list(o.bright, -100, 100) });
 }
 
-export type SliderKey = Exclude<keyof Recipe, 'filmVersion' | 'filmEdges' | 'filmSoftness' | 'grainType' | 'grainSeed' | 'toneVersions' | 'halationVersion' | 'glowVersion' | 'glowFilter' | 'noiseReduction' | 'profiledDenoise' | 'v' | 'lookEnabled' | 'stock' | 'pack' | 'lookBlend' | 'push' | 'scanner' | 'scannerFromLook' | 'curve' | 'wb' | 'crop' | 'color' | 'grading' | 'lens' | 'transform' | 'masks' | 'retouch' | 'retouchScales' | 'lookSnapshot'>;
+export type SliderKey = Exclude<keyof Recipe, 'filmVersion' | 'filmOutput' | 'filmEdges' | 'filmSoftness' | 'grainType' | 'grainSeed' | 'toneVersions' | 'halationVersion' | 'glowVersion' | 'glowFilter' | 'noiseReduction' | 'profiledDenoise' | 'v' | 'lookEnabled' | 'stock' | 'pack' | 'lookBlend' | 'push' | 'scanner' | 'scannerFromLook' | 'curve' | 'wb' | 'crop' | 'color' | 'grading' | 'lens' | 'transform' | 'masks' | 'retouch' | 'retouchScales' | 'lookSnapshot'>;
 
 export interface SliderDef {
   key: SliderKey;
@@ -352,7 +354,7 @@ export function withStock(recipe: Recipe | null, stock: StockId): Recipe {
 
 /** Reset the sliders, keeping stock, development, scanner, crop, masks and retouching. */
 export function resetAdjustments(recipe: Recipe, photo?: { raw: boolean }): Recipe {
-  return { ...defaultRecipe(recipe.stock, recipe.scanner), ...kindDefaults(photo), lookEnabled: recipe.lookEnabled, pack: recipe.pack, lookAmount: recipe.lookAmount, lookBlend: recipe.lookBlend, filmVersion: recipe.filmVersion, push: recipe.push, scannerFromLook: recipe.scannerFromLook, lookSnapshot: recipe.lookSnapshot, crop: recipe.crop, transform: recipe.transform, masks: recipe.masks, retouch: recipe.retouch, retouchScales: recipe.retouchScales };
+  return { ...defaultRecipe(recipe.stock, recipe.scanner), ...kindDefaults(photo), lookEnabled: recipe.lookEnabled, pack: recipe.pack, lookAmount: recipe.lookAmount, lookBlend: recipe.lookBlend, filmVersion: recipe.filmVersion, filmOutput: recipe.filmOutput, push: recipe.push, scannerFromLook: recipe.scannerFromLook, lookSnapshot: recipe.lookSnapshot, crop: recipe.crop, transform: recipe.transform, masks: recipe.masks, retouch: recipe.retouch, retouchScales: recipe.retouchScales };
 }
 
 /**
@@ -432,6 +434,7 @@ export function normalizeRecipe(input: unknown): Recipe | null {
   const lookEnabled = supplied && (typeof o.lookEnabled === 'boolean' ? o.lookEnabled : true);
   const out: Recipe = { ...base, noiseReduction: normalizeNoiseReduction(o.noiseReduction), lookEnabled, pack, push, lookBlend: o.lookBlend === 'color' ? 'color' : 'normal', curve: normalizeCurve(o.curve), wb: normalizeWhiteBalance(o.wb), crop: normalizeCrop(o.crop), color: normalizeColor(o.color), grading: normalizeGrading(o.grading), lens: normalizeLens(o.lens), transform: normalizePerspective(o.transform), masks: normalizeMasks(o.masks), retouch: normalizeRetouch(o.retouch), retouchScales: normalizeRetouchScales(o.retouchScales) };
   out.filmVersion = o.filmVersion === 2 ? 2 : undefined;
+  out.filmOutput = o.filmOutput === 'scan' ? 'scan' : undefined;
   out.toneVersions = normalizeToneVersions(o.toneVersions);
   // Capture sharpening was saved as `sharpening` before the unsharp mask came. Edits saved before
   // either existed had them off, and keep them off rather than taking today's defaults.

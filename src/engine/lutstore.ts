@@ -5,7 +5,8 @@ import { useSyncExternalStore } from 'react';
 import { invoke } from '../backend/ipc';
 import { type Clut, parse3dl, parseCube, parseHald } from './lut3d';
 import { type FilmData, parseFilm } from './film';
-import { FUJI_LUT_PREFIX, USER_LOOKS_DIR, type FujiLutKey } from '../film/looks';
+import { FILM_SCAN_PREFIX, FUJI_LUT_PREFIX, USER_LOOKS_DIR, type FujiLutKey } from '../film/looks';
+import { scanLattice, type FilmScanData } from './filmscan';
 import { FUJI_CONTROLS_DIR, FUJI_CONTROL_FILES, FUJI_SIM_CONTROL_FILES, bakeFujiLut, withSimControls, type FujiControls } from '../film/fujirecipe';
 
 /** A loaded LUT; `id` keys the GPU texture and the maps downstream, `eightBit` picks its format. */
@@ -100,7 +101,14 @@ export async function loadLut(file: string): Promise<LoadedLut | null> {
     luts.set(file, 'loading');
     inFlight.set(file, (async () => {
       try {
-        if (file.startsWith(FUJI_LUT_PREFIX)) {
+        if (file.startsWith(FILM_SCAN_PREFIX)) {
+          // A scanned film: the printed film's lattice A, and lattice B built from its scan data.
+          const name = file.slice(FILM_SCAN_PREFIX.length);
+          const [printed, scan] = await Promise.all([loadLut(`film/${name}`), get(base + encodeURI(`${FILM_SCAN_PREFIX}${name.replace(/\.film$/, '.json')}`), 'text')]);
+          if (!printed?.film) throw new Error(`${file}: the film did not load`);
+          const film = { ...printed.film, b: scanLattice(JSON.parse(scan as string) as FilmScanData, printed.film.meta.densityB, printed.film.meta.n) };
+          luts.set(file, { level: film.meta.n, data: film.a, film, id: ++ids, eightBit: false });
+        } else if (file.startsWith(FUJI_LUT_PREFIX)) {
           luts.set(file, await bakeFuji(JSON.parse(file.slice(FUJI_LUT_PREFIX.length)) as FujiLutKey));
         } else if (file.startsWith(USER_LOOKS_DIR)) {
           const { name, blob } = await userLook(file);

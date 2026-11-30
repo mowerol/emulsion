@@ -5,7 +5,7 @@ import { defaultRecipe, type Recipe } from './recipe';
 import { copyToneVersions } from '../engine/adaptivetone';
 
 export const COPY_GROUPS = {
-  Look: ['filmVersion', 'lookEnabled', 'stock', 'pack', 'lookAmount', 'lookBlend', 'lookSnapshot'],
+  Look: ['filmVersion', 'filmOutput', 'lookEnabled', 'stock', 'pack', 'lookAmount', 'lookBlend', 'lookSnapshot'],
   'White balance': ['wb'],
   Exposure: ['exposure'],
   Contrast: ['contrast'],

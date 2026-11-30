@@ -162,16 +162,20 @@ export function filmCorrection(f: FilmData, e: Vec3): Vec3 {
   return [0, 1, 2].map(m => silver[0] * c.M[m] + silver[1] * c.M[3 + m] + silver[2] * c.M[6 + m]) as Vec3;
 }
 
-/** sf_sim_develop with a correction, then print and scan (LUT B): the sRGB-encoded Rec.2020 print. */
-export function filmDevelop(f: FilmData, e: Vec3, corr: Vec3): Vec3 {
-  const c = f.meta.couplers, { lo, hi } = f.meta.densityB;
-  const d = e.map((v, k) => {
+/** sf_sim_develop with a correction: the film's density per channel (LUT B's input). */
+export function filmDensity(f: FilmData, e: Vec3, corr: Vec3): Vec3 {
+  const c = f.meta.couplers;
+  return e.map((v, k) => {
     let cr = corr[k];
     if (c.receiverLangmuir) cr = cr * (c.receiverK[k] + c.receiverCref[k]) / (c.receiverK[k] + cr);
-    const density = curveAt(c.curvesBefore, c.le0, c.invLeStep, v - cr, k);
-    return (density - lo[k]) / (hi[k] - lo[k]);
+    return curveAt(c.curvesBefore, c.le0, c.invLeStep, v - cr, k);
   }) as Vec3;
-  return tetra(f.b, f.meta.n, d);
+}
+
+/** sf_sim_develop with a correction, then print and scan (LUT B): the sRGB-encoded Rec.2020 print. */
+export function filmDevelop(f: FilmData, e: Vec3, corr: Vec3): Vec3 {
+  const { lo, hi } = f.meta.densityB;
+  return tetra(f.b, f.meta.n, filmDensity(f, e, corr).map((d, k) => (d - lo[k]) / (hi[k] - lo[k])) as Vec3);
 }
 
 /** The Film stage on one pixel, couplers per pixel: scene light to the print. */

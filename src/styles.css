@@ -1722,6 +1722,7 @@ select:not([multiple]):disabled { opacity: 0.4; cursor: default; }
 .look-quick-menu { top: 52px; border-radius: 10px; }
 .look-quick-item .look-swatch { width: 28px; height: 20px; }
 .look-amount { grid-template-columns: 80px minmax(0, 1fr) 48px; gap: 8px; font-size: 12px; color: var(--text3); }
+.look-development { display: grid; grid-template-columns: 80px minmax(0, 1fr); align-items: center; gap: 8px; font-size: 12px; color: var(--text3); }
 .look-amount input::-webkit-slider-runnable-track { height: 3px; background: linear-gradient(to right, var(--text2) var(--look-fill), var(--border) var(--look-fill)); box-shadow: none; }
 .look-amount input::-webkit-slider-thumb { width: 14px; height: 14px; margin-top: -5.5px; background: var(--text); }
 .look-amount output { font-weight: 400; color: var(--text2); font-size: 12px; }

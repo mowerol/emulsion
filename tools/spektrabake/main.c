@@ -451,6 +451,32 @@ static int cmd_fixture(const char *dir, const char *film, const char *outp, doub
   return 0;
 }
 
+/* For the Scan route's colour fit (tools/spektrabake/bake-scan.ts): each scene colour (linear
+   Rec.2020, n x RGB float32) through the film's per-pixel development (couplers on the pixel itself,
+   as Emulsion's Film stage runs it), written as n x 6 float32: the film density (lattice B's input)
+   and darktable's finished print, linear Rec.2020. */
+static int cmd_scanfit(const char *dir, const char *film, const char *in, int n, const char *outp)
+{
+  ctx_t c = open_sim(dir, film, 0.0, 1);
+  if(c.scan_film) die("scanfit is for negatives", film);
+  float *rgb = read_f32(in, (size_t)n * 3);
+  float *raw = malloc((size_t)n * 3 * sizeof(float)), *corr = malloc((size_t)n * 3 * sizeof(float));
+  float *cmy = malloc((size_t)n * 3 * sizeof(float)), *lr = malloc((size_t)n * 3 * sizeof(float));
+  float *print = malloc((size_t)n * 3 * sizeof(float)), *out = malloc((size_t)n * 6 * sizeof(float));
+  sf_sim_expose(c.sim, rgb, raw, n, 3, 3);
+  sf_sim_lograw(c.sim, raw, n, 3);
+  sf_sim_develop_corr(c.sim, raw, corr, n, 3);
+  sf_sim_develop(c.sim, raw, corr, cmy, n, 3, 3);
+  sf_sim_print_expose(c.sim, cmy, lr, n, 3, 3);
+  float *pcmy = malloc((size_t)n * 3 * sizeof(float));
+  sf_sim_print_develop(c.sim, lr, pcmy, n, 3, 3);
+  sf_sim_scan(c.sim, pcmy, NULL, print, n, 3, 3);
+  for(int i = 0; i < n; i++)
+    for(int k = 0; k < 3; k++) { out[6 * i + k] = cmy[3 * i + k]; out[6 * i + 3 + k] = print[3 * i + k]; }
+  if(!write_f32(outp, out, (size_t)n * 6)) die("write", outp);
+  return 0;
+}
+
 int main(int argc, char **argv)
 {
   if(argc > 1 && (!strcmp(argv[1], "render-v2") || !strcmp(argv[1], "bake-v2"))) {
@@ -459,6 +485,7 @@ int main(int argc, char **argv)
   }
   if(argc >= 5 && !strcmp(argv[1], "fixture")) return cmd_fixture(argv[2], argv[3], argv[4], argc > 5 ? atof(argv[5]) : 0.0);
   if(argc >= 5 && !strcmp(argv[1], "bake")) return cmd_bake(argv[2], argv[3], argv[4]);
+  if(argc >= 7 && !strcmp(argv[1], "scanfit")) return cmd_scanfit(argv[2], argv[3], argv[4], atoi(argv[5]), argv[6]);
   if(argc >= 8 && !strcmp(argv[1], "render")) return cmd_render(argv[2], argv[3], argv[4], atoi(argv[5]), atoi(argv[6]), argv[7], argc - 8, argv + 8);
   fprintf(stderr, "usage: spektrabake bake|render|check ... (see main.c)\n");
   return 2;

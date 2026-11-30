@@ -56,6 +56,7 @@ export function TreatmentControls({ photo, hideAmount = false }: { photo: Photo;
   };
   return <LookChooser photo={photo} recipe={r} onPick={pick} hideAmount={hideAmount}
     onAmount={lookAmount => apply(r => ({ ...r, lookAmount }))}
+    onFilmOutput={scan => apply(r => ({ ...r, filmOutput: scan ? 'scan' : undefined }), scan ? 'Scan film' : 'Print film')}
     onRemove={() => apply(r => ({ ...r, lookEnabled: false, lookSnapshot: undefined }))}
     onEdit={edit}
     editLabel={fujiOf(selectedSettings) ? 'Edit Recipe…' : sim ? 'Create Recipe…' : 'Edit…'}

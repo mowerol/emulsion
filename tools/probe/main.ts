@@ -79,8 +79,9 @@ import { clarityLogInput, logLightness, logShift, lumY } from '../../src/engine/
 import { LUT_UNIT } from '../../src/engine/params';
 import { loadLut, setLooksBase } from '../../src/engine/lutstore';
 import { tetrahedral, textureData, type Clut } from '../../src/engine/lut3d';
-import { PACKS, customLookId, lookFile, registerCustomLook, stockForPack, withLook } from '../../src/film/looks';
-import { filmPrint, filmPrintBlend, filmTextureData, filmUniforms } from '../../src/engine/film';
+import { PACKS, customLookId, lookFile, recipeLookFile, registerCustomLook, stockForPack, withLook } from '../../src/film/looks';
+import { scanEncode, scanPixel, type FilmScanData } from '../../src/engine/filmscan';
+import { filmCorrection, filmDensity, filmExposure, filmPrint, filmPrintBlend, filmTextureData, filmUniforms } from '../../src/engine/film';
 import { filmEdgesGain, filmStructureLight } from '../../src/engine/filmdev';
 import { scatterImage, SCATTER_DEFAULTS } from '../../src/engine/scatter';
 import { normalizeSettings, settingsFromRecipe, withoutProfileFields } from '../../src/film/creative';
@@ -513,6 +514,27 @@ async function probeFilm(eng: Engine) {
   out.engineFilm = compare(eng.readPixels(src, filmRecipe, w, h, 1), c => filmPrint(film, c));
   const filmV1 = { ...filmRecipe, filmVersion: undefined };
   out.engineFilmV1 = compare(eng.readPixels(src, filmV1, w, h, 1), c => filmPrint(film, c));
+  // Scan (docs/plans/film-scan.md): the same film with its scan as lattice B, through the whole engine,
+  // and that lattice against the scan computed directly (engine/filmscan.ts scanPixel).
+  const scanRecipe = { ...filmRecipe, filmOutput: 'scan' as const };
+  await eng.prepare(scanRecipe);
+  const scanned = (await loadLut(recipeLookFile(scanRecipe)!))?.film;
+  if (!scanned) throw new Error('scanned film did not load');
+  out.engineFilmScan = compare(eng.readPixels(src, scanRecipe, w, h, 1), c => filmPrint(scanned, c));
+  const scanData = await new Promise<FilmScanData>((resolve, reject) => {
+    const x = new XMLHttpRequest();
+    x.open('GET', new URL('../../../public/looks/film/scan/kodak_gold_200.json', location.href).href);
+    x.onload = () => resolve(JSON.parse(x.responseText) as FilmScanData);
+    x.onerror = () => reject(new Error('scan data unreadable'));
+    x.send();
+  });
+  let latticeWorst = 0;
+  for (const c of inputs) {
+    const e = filmExposure(film, c);
+    const direct = scanPixel(scanData, filmDensity(film, e, filmCorrection(film, e))).map(scanEncode);
+    filmPrint(scanned, c).forEach((v, k) => { latticeWorst = Math.max(latticeWorst, Math.abs(v - direct[k]) * 255); });
+  }
+  out.scanLatticeWorst8bit = latticeWorst;
   for (const blacks of [-60, 60]) out[`engineFilmBlacks${blacks}`] = compare(eng.readPixels(src, { ...filmRecipe, blacks }, w, h, 1), c => blacksPrint(filmPrint(film, c), blacks));
   // Diagnosis: the film recipe at Amount 0 against the neutral render, pixel for pixel.
   const n0 = eng.readPixels(src, plain, w, h, 1).slice(), f0 = eng.readPixels(src, { ...filmRecipe, lookAmount: 0 }, w, h, 1).slice();

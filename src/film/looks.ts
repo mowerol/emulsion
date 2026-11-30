@@ -201,7 +201,18 @@ export function stockForPack(pack: PackId, current: StockId): StockId {
 export const recipeLookFile = (recipe: import('./recipe').Recipe | null): string | null => {
   const file = recipe?.lookEnabled ? (recipe.lookSnapshot ? snapshotLutFile(recipe) : lookFile(recipe.pack, recipe.stock, recipe.push)) : null;
   // Version 2 adds automatic slide scan levels and denser cinema tables where parity requires them.
-  return recipe?.filmVersion === 2 && file && FILM_V2_TABLES.has(file) ? file.replace('film/', 'film/v2/') : file;
+  const versioned = recipe?.filmVersion === 2 && file && FILM_V2_TABLES.has(file) ? file.replace('film/', 'film/v2/') : file;
+  // Scan: the stock's film with a scan in place of its print (engine/lutstore.ts builds it).
+  return recipe?.filmOutput === 'scan' && versioned && FILM_SCAN_STOCKS.has(versioned) ? versioned.replace('film/', FILM_SCAN_PREFIX) : versioned;
+};
+/** Colour negatives printed on photographic paper, which can be scanned instead (public/looks/film/scan, tools/spektrabake/bake-scan.ts). */
+const FILM_SCAN_STOCKS = new Set(['fujifilm_c200', 'fujifilm_pro_400h', 'fujifilm_xtra_400', 'kodak_ektar_100', 'kodak_gold_200', 'kodak_portra_160', 'kodak_portra_400', 'kodak_portra_800', 'kodak_portra_800_push1', 'kodak_portra_800_push2', 'kodak_ultramax_400'].map(n => `film/${n}.film`));
+/** A scanned film's file: `film/scan/<film>.film`, the film's lattice A with its scan as lattice B. */
+export const FILM_SCAN_PREFIX = 'film/scan/';
+/** Whether the recipe's look is a film stock that can be scanned instead of printed. */
+export const canScanFilm = (recipe: import('./recipe').Recipe | null): boolean => {
+  const file = recipeLookFile(recipe && { ...recipe, filmOutput: undefined });
+  return !!file && FILM_SCAN_STOCKS.has(file);
 };
 const FILM_V2_TABLES = new Set(['fujifilm_provia_100f', 'fujifilm_velvia_100', 'kodak_ektachrome_100', 'kodak_kodachrome_64', 'kodak_trix', 'kodak_vision3_200t', 'kodak_vision3_500t'].map(n => `film/${n}.film`));
 

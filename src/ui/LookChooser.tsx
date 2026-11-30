@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNod
 import { createPortal } from 'react-dom';
 import { Copy, Eye, Trash2 } from 'lucide-react';
 import { LookFolderChoices } from './LookFolderChoices';
-import { PACK, PACKS, lookName, withLook, type PackId } from '../film/looks';
+import { PACK, PACKS, canScanFilm, lookName, withLook, type PackId } from '../film/looks';
 import type { StockId } from '../film/stocks';
 import { defaultRecipe, type Recipe } from '../film/recipe';
 import type { Photo } from '../library/store';
@@ -119,8 +119,10 @@ function LookGroups({ photo, groups, view, selected, favourites, onPick, onDelet
   return <div ref={root} className="look-browser-groups">{shown.map(({ id, title, entries }) => <details open key={id} className="look-browser-group"><summary>{title} <span>({entries.length})</span>{id.startsWith('custom:') && <FolderDelete folder={id.slice(7)} />}</summary><div className={`look-entries ${view}`}>{entries.map(item=><LookRow key={item.key} item={item} photo={photo} selected={selected===item.key} favourite={favourites.includes(item.key)} thumb={grid ? tileRef(`${id}|${item.key}`) : null} placeholder={placeholder} onPick={()=>onPick(item)} onDelete={()=>onDelete(item)} onDuplicate={onDuplicate(item)}/>)}</div></details>)}</div>;
 }
 
-export function LookChooser({ photo, recipe, onPick, onAmount, onEdit, editLabel = 'Edit…', onRemove, onDelete, duplicateFor, hideAmount = false }: {
+export function LookChooser({ photo, recipe, onPick, onAmount, onFilmOutput, onEdit, editLabel = 'Edit…', onRemove, onDelete, duplicateFor, hideAmount = false }: {
   photo: Photo | null; recipe: Recipe; onPick: (pack: PackId, id: StockId) => void; onAmount: (amount: number) => void;
+  /** Print or scan a colour negative film stock; absent where the look can't be scanned. */
+  onFilmOutput?: (scan: boolean) => void;
   /** Open the applied look in the editor that suits it; absent where a look can't be edited. */
   onEdit?: () => void;
   /** Edit's wording: Create Recipe… on a Fuji simulation, Edit Recipe… on a recipe. */
@@ -228,6 +230,7 @@ export function LookChooser({ photo, recipe, onPick, onAmount, onEdit, editLabel
   return <div ref={host} className="look-chooser" onKeyDown={e=>{if(quick){e.stopPropagation();if(e.key==='Escape'){e.preventDefault();close();}}}}>
     <div className="look-selector-line"><button type="button" className="look-selector" aria-label="Choose look" aria-expanded={quick} onClick={e=>{trigger.current=e.currentTarget;setQuick(!quick);setQuery('');}}><Swatch name={name} bw={active?.bw}/><strong>{name}</strong><span aria-hidden="true">{quick?'⌃':'⌄'}</span></button><button type="button" className="look-browse-button" aria-label="Browse all looks" title="Browse all looks" onClick={e=>openBrowser(e.currentTarget)}><GridIcon/></button></div>
     {!hideAmount && amount}
+    {onFilmOutput && canScanFilm(recipe) && <div className="look-development" role="group" aria-label="Film development"><span>Development</span><div className="look-colour-filters">{([['Print', false], ['Scan', true]] as const).map(([label, scan]) => <button key={label} type="button" aria-pressed={(recipe.filmOutput === 'scan') === scan} data-tip={scan ? 'The negative scanned and inverted, as a lab scan' : 'The negative printed on photographic paper'} onClick={() => onFilmOutput(scan)}>{label}</button>)}</div></div>}
     {recipe.lookEnabled && <div className="look-inline-actions">{onEdit && <button onClick={onEdit}>{editLabel}</button>}<button onClick={onRemove}>Remove</button></div>}
     {quick && <div className="look-quick-menu"><input className="look-search" type="search" aria-label="Search looks" placeholder="Search looks…" value={query} onChange={e=>setQuery(e.target.value)}/><div className="look-quick-results"><h3>{query.trim()?'LOOKS':'FAVOURITES'}</h3>{quickItems.slice(0,20).map(item=><LookPickButton key={item.key} item={item} photo={photo} selected={item.key===key} className="look-quick-item" onPick={()=>pick(item,true)}><Swatch name={item.name} bw={item.bw}/><strong>{item.name}</strong>{item.key===key && <span aria-label="Applied">✓</span>}</LookPickButton>)}{!quickItems.length && <p className="look-empty">{query?'No matching looks.':'Star looks in the browser to keep them here.'}</p>}</div><footer><button onClick={()=>openBrowser()}><GridIcon/>Browse all looks</button></footer></div>}
     {fullBrowser && (portalHost ? createPortal(fullBrowser, portalHost) : fullBrowser)}

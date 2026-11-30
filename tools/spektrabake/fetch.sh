@@ -15,4 +15,11 @@ for f in pack.json spectra_lut.f32; do [ -s ".cache/pack/$f" ] || curl -sfL "$ba
 gh api "repos/darktable-org/darktable-spektrafilm/git/trees/$PACK?recursive=1" --jq '.tree[].path' | grep '^packs/0.3.3/profiles/.*\.json$' | while read -r p; do
   n=$(basename "$p"); [ -s ".cache/pack/profiles/$n" ] || curl -sfL "$base/profiles/$n" -o ".cache/pack/profiles/$n"
 done
-echo "darktable $DT, pack $PACK"
+# ISO 5-3 Status M responsivities as digitised in spektrafilm's initial public commit (GPL-3.0),
+# from Giorgianni, Madden & Kriss, Digital Color Management (Wiley 2009) p. 335: the Scan route's read.
+SF=63e0b34ae30775266e8482ff05d7f6dc6758e34c
+mkdir -p .cache/status_M
+for c in r g b; do
+  [ -s ".cache/status_M/responsivity_$c.csv" ] || curl -sfL "https://raw.githubusercontent.com/andreavolpato/spektrafilm/$SF/agx_emulsion/data/densitometer/status_M/responsivity_$c.csv" -o ".cache/status_M/responsivity_$c.csv"
+done
+echo "darktable $DT, pack $PACK, Status M from spektrafilm $SF"
