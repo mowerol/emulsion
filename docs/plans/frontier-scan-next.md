@@ -1,0 +1,112 @@
+# Frontier Scan, next: Auto levelling on the negative, then Hypertone
+
+Plan of 30 November 2026. It builds on Film Scan (branch `film-scan`, `f206e29`; [film-scan.md](film-scan.md)) and follows the action plan [sp500-scanner.md](../research/sp500-scanner.md). The patent values are in [film-scanning.md §8](../research/film-scanning.md); `film-scan.md` and `film-scanning.md` are on the `film-scan` branch, so start this work from that branch once it merges, or rebase onto it.
+
+**Sourcing.** Everything here comes from Fujifilm's published patents (implemented from their text), darktable's negadoctor, spektrafilm's data, and our own reference scenes. No vendor software, binaries, decompiled code or extracted tables are used. Where a patent gives no value, this plan proposes a grounded default and marks it **our choice**. Those defaults need Oli's OK before they ship (see the questions at the end).
+
+## Decisions (Oli, 30 November)
+
+1. **Auto acts on the negative**, as a lab does: it corrects the scanned negative's density, between the grey balance and the inversion. Emulsion's Exposure and white balance stay as they are, on the scene before the film.
+2. **Hypertone ships as a control, off by default**, with the patent's values. It comes second, after Auto.
+3. **No measurements for now.** The defaults come from the patents and our reference scenes, and they stay adjustable. Fitting to real Frontier scans waits for paired data (action plan §5, milestone 3).
+
+## Part 1: Auto
+
+### What the user sees
+
+- **Control:** a toggle under Development in the Look section, shown only when Development is Scan. Proposed label: **Auto levels**. Off by default. Proposed recipe field: `scanAuto?: true`. It travels with the Look in presets and Copy settings, as `filmOutput` does, and has its own history step.
+- **Effect:** with Auto on, each photo is levelled the way a lab levels a frame. An under- or overexposed negative comes out at a normal brightness, and a colour cast from the light is reduced. The film's latitude, grain and colour still show the exposure.
+- **Exposure and white balance still work:** Auto measures the negative as the camera exposed it (Exposure 0, as-shot white balance). Moving Exposure or white balance then changes the result as it does now, and doesn't trigger a new measurement during a drag. This is **our choice**. A lab would re-level after any exposure change, which would make the Exposure slider appear to do almost nothing.
+
+### Engine: split the Scan lattice
+
+Today the Scan lattice B bakes everything: read → grey balance → negadoctor → 3×3 → sRGB encode (`src/engine/filmscan.ts` `scanLattice`). Only the read is truly three-dimensional (spectral crosstalk between dyes). Everything after it is per channel, then the 3×3. So:
+
+1. **Lattice B for Scan stores the balanced scanner density** above the base, per channel. That is `balanceDensity`'s output, the `d` in `scanOf`. Make its encoding linear in density over the lattice's range.
+2. **The shader finishes the scan.** In `filmcore.glsl`, when `uFilmScan` is set, `filmDevelop` takes the density from the lattice, then:
+   - applies Auto's per-channel correction: `d' = a·d + b` (two `vec3` uniforms; a = 1, b = 0 when Auto is off);
+   - applies negadoctor and the 3×3 (a `mat3` uniform);
+   - encodes as lattice B does (`scanEncode`).
+3. **negadoctor in the shader:** either analytic (the `scanOf` formula: `exp2`, `pow` and `exp` per channel) or baked as a third 256-point curve in the film texture's curves slice. The curve needs n² ≥ 768, i.e. n ≥ 28. Choose by measured cost (`tools/browser-tests/develop-cost.ts`, the `only` and `stub` queries) and by error against the analytic form. No new texture unit is needed either way.
+4. **Mirror in TypeScript:** `film.ts` and `filmscan.ts` follow the same split, so the reference and the GLSL keep one shape. With Auto off, the result must equal today's Scan within lattice precision (probe `scanLatticeWorst8bit`, currently 0.37 of an 8-bit step).
+
+Film edges and Film softness (`filmdev.frag.glsl`) use lattice A and the couplers only, so they are unaffected.
+
+### Engine: the measurement
+
+Follow `AdaptiveToneGpu` (`src/engine/adaptivetonegpu.ts`): one small cached whole-photo analysis.
+
+- **New `ScanAutoGpu`:** render the whole, uncropped photo at 128 × 128 through the input stage at Exposure 0 and as-shot white balance, then lattice A, development and the Scan lattice. Output the balanced density in float and read it back. This is the lab's prescan. Crop, zoom, output size and slider drags are not inputs, so a drag never re-measures.
+- **Cache key:** photo texture, stock, film version, Auto on.
+- **Export and thumbnails:** run the same analysis, so preview and export agree.
+- **The maths:** in a new TypeScript reference, `src/engine/scanauto.ts`, which turns the samples into `a` and `b`.
+
+### The maths (`scanauto.ts`)
+
+Inputs: the 128 × 128 balanced densities (green-equivalent, from Film Scan's per-film grey balance, so a correctly lit grey is already neutral), plus the stock's grey ramp and its 18 % grey density.
+
+1. **Find the grey candidates** (US6665434, steps 164–172):
+   - Normalise each channel per frame: Dj′ = 100·(Dj − Djmin)/(Djmax − Djmin).
+   - Saturation is the distance from the grey axis on the plane R + G + B = 0. Pixels above the threshold Lth are saturated. Lth has no published value. **Our choice:** set it per stock at bake time from the reference ColorChecker exposed on the film, as Film Scan sets negadoctor's pickers: halfway between the most saturated neutral patch and the least saturated colour patch.
+   - Grow saturated regions into 8-neighbours of similar hue until nothing changes. The patent gives no hue tolerance. **Our choice:** the hue spread of the ColorChecker's colour patches, measured the same way. If that can't be made stable at 128², ship without growing and record it.
+2. **Find the highlight and shadow points** (US6160634): the 5 % and 95 % points of the grey candidates' density histogram, in 0.05 D bins. Combine the detectors with Eq. (1)/(2), weights k = 0.2 : 0.5 : 0.3. For an underexposed negative, weight the low-density reference less, as the patent says, because the minimum density "is equal to or affected by the base density".
+3. **Fit the colour correction** (US6665434, steps 174–192):
+   - Weighted least squares of R on G and B on G over the grey candidates, with weights falling with distance from the highlight–shadow axis (the patent's 100 : 1 example).
+   - Green stays fixed: Dr = αrg·Dr + βrg, Db = αbg·Db + βbg.
+   - The slope range limit has no published value. **Our choice:** clamp α so the correction never moves a neutral by more than the stock's own grey-balance spread across its ramp.
+4. **Light-source gate** (US6665434, Fig. 12): apply the colour part only when the hue-angle correlation T ≥ 0.2 and the highlight vector size H ≥ 0.15, ramping up above those values. This keeps sunsets, tungsten interiors and single-colour scenes from being neutralised. The patent pools frames across a roll; Emulsion corrects one photo at a time, so there is no pooling. Record that as a deviation.
+5. **Level the exposure** (US6160634, subject density mapping):
+   - Dp0 is the frame's mean green density, which the patent allows when no face or subject detector is used.
+   - Dpr has no published value. **Our choice** (film-scanning §8.7): the density of the stock's own 18 % grey at normal exposure, so a correctly exposed average frame is left alone and other frames move to it.
+   - Add the shift Dpr − Dp0 to every channel's b.
+6. **Output:** `a` and `b` per channel, as uniforms. With Auto off, a = (1, 1, 1) and b = (0, 0, 0).
+
+Record every **our choice** item and the no-pooling deviation in the `scanauto.ts` header and in `NOTICE.md` alongside the patents.
+
+### Checks
+
+1. **`scanauto.test.ts`:**
+   - A grey-only scene at any exposure from −2 to +2 stops gives a = 1, and b equal to the exposure shift. Rendered mid grey lands within one 8-bit step across the bracket.
+   - A frame with a red density cast of +0.1 is corrected back within 0.01 D.
+   - A frame that is mostly one saturated colour (the gate) gets no colour correction.
+   - With Auto off, the result equals the fixed Scan exactly.
+   - Tone stays monotonic, with no new clipping in the ColorChecker black-to-white range.
+2. **Split lattice:** the TypeScript reference equals today's `scanPixel` with Auto off. Probe `?film`: the GPU matches the reference for both negadoctor forms, and `engineFilmScan` stays within 1.4 steps.
+3. **Probe `?scanauto`:** the GPU analysis's samples match the TypeScript reference on test photos, and `a` and `b` match.
+4. **Performance:** `node tools/perf/inapp.mjs` with `CATALOG=real FILL=22000` on a Scan photo with Auto on, sliders and combo. It must pass 58 fps and 25 ms. Exposure and white balance drags must not re-run the analysis (count analyses, as `AdaptiveToneGpu.analyses` does).
+5. **`npm run check`.**
+6. **By hand (Oli):**
+   - Toggle Auto on a bracketed or badly exposed frame.
+   - Drag Exposure and white balance with Auto on.
+   - Undo and redo; Copy settings and presets with Look.
+   - Export and compare with the preview.
+   - Try sunsets and tungsten interiors.
+
+## Part 2: Hypertone (after Auto ships)
+
+A spatial pass, so it can't go in the lattice.
+
+- **Source:** US6101273 and US6987589 (film-scanning §8.3):
+  - luminance Y = 0.3R + 0.59G + 0.11B of the colour-corrected signal;
+  - a low-pass with a half-width of 0.5–2 mm on 135 film (**default 1 mm**), scaled with the film format;
+  - compression f(Y) = α·(Y − Y0) around Y0 = 0.6, added back;
+  - the patent's example rate is 1/4, i.e. α = −0.75 at full strength.
+- **Control:** **Hypertone** 0–100 under Development, shown for Scan only, default 0. 100 = rate 1/4.
+- **Unknowns:**
+  - The patent doesn't state Y0's units. **Our choice:** express it in the scan's density so that 0.6 sits at the stock's skin-tone patch from the reference ColorChecker.
+  - DRth, DRmax and αmax are unpublished, so the control sets α directly. With measurements, the default and the thresholds can be fitted later.
+- **Engine:**
+  - The compression belongs in the density domain, before the final encode. That is a second use of the split lattice: the scan's density exists in the shader.
+  - The develop pass already uses all 16 sampler units, so the blurred luminance has to come from somewhere that exists. The options are to share the tone equalizer's luminance mask unit when Hypertone is on (the two would then be exclusive, or composed into one mask), or to make the luminance blur in its own pass from the glow or highlight pyramid (`pyramid.ts`) and sample it on a unit freed the same way.
+  - Decide with a cost measurement, and write that choice into a short Part 2 plan before building.
+- **Checks:**
+  - TypeScript reference and GLSL twin; probe.
+  - Crop and zoom don't change the result: the blur is in film millimetres, so it scales with the full frame, not the viewport.
+  - Preview matches export.
+  - The perf bars.
+
+## Questions for Oli
+
+1. Is the **Auto levels** label OK, and is a toggle (not a strength slider) right?
+2. Is measuring at Exposure 0 and as-shot white balance OK, so the sliders keep working with Auto on?
+3. Are the **our choice** defaults OK: Lth and hue tolerance from the reference ColorChecker, the slope clamp, Dpr = the stock's 18 % grey, and no roll pooling?
