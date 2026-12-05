@@ -46,8 +46,11 @@ struct Meta {
 
 fn key(path: &Path) -> Result<String, String> {
     let m = path.metadata().map_err(|e| e.to_string())?;
+    // DNGs' white point and matrix now take CameraCalibration and AnalogBalance (raw_shim.cpp).
+    let dng = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("dng"));
     let id = format!(
-        "raw-nind-v2-libraw0223-darktable2-fuji-dr1-baseline{}|{}|{}|{}|{}",
+        "raw-nind-v2-libraw0223-darktable2-fuji-dr1{}-baseline{}|{}|{}|{}|{}",
+        if dng { "-dngcal1" } else { "" },
         raw::BASELINE_GAIN,
         path.canonicalize().map_err(|e| e.to_string())?.display(),
         m.len(),

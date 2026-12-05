@@ -988,6 +988,12 @@ mod tests {
             assert!(mean > 0.005 && mean < 1.0, "implausible mean {mean}");
             assert_ne!(d.camera_to_working, [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], "no colour matrix");
         }
+        // Apple ProRAW keeps its white balance in AnalogBalance (AsShotNeutral 1, 1, 1): without
+        // it the white was a deep magenta (an iPhone 17 Pro frame at x 0.360, y 0.242) and any
+        // white balance change adapted from there. A real light sits near the daylight locus.
+        let w = as_shot_white(path).unwrap().expect("no as-shot white");
+        eprintln!("as-shot white {w:?}");
+        assert!((0.28..0.48).contains(&w[0]) && (0.29..0.42).contains(&w[1]), "implausible as-shot white {w:?}");
     }
 
     #[test]
