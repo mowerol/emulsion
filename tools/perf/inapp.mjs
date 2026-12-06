@@ -28,7 +28,15 @@ const dir = await mkdtemp(join(process.env.PERF_TMP ?? tmpdir(), 'emulsion-perf-
 for (const p of photo.split(',')) await copyFile(p, join(dir, basename(p)));
 // FILL=<n> adds n small JPEGs beside the photos (hard links to one file, sorted after them): the
 // open folder's size is the other thing an empty run hides. Oli works in a 22,000-photo folder.
-if (Number(process.env.FILL) > 0) {
+// FILL_REAL=1 links the given photos instead, round robin, so every frame has a real thumbnail
+// (a long-session memory soak, `soak`, needs thumbnails of a real size).
+if (Number(process.env.FILL) > 0 && process.env.FILL_REAL) {
+  const sources = photo.split(',').map(p => join(dir, basename(p)));
+  for (let i = 0; i < Number(process.env.FILL); i++) {
+    const from = sources[i % sources.length];
+    await link(from, join(dir, `zz-fill-${String(i).padStart(5, '0')}${from.slice(from.lastIndexOf('.'))}`));
+  }
+} else if (Number(process.env.FILL) > 0) {
   const tile = join(dir, 'zz-fill-00000.jpg');
   await promisify(execFile)('sips', ['-s', 'format', 'jpeg', '-Z', '64', new URL('../../public/brand/logo-tile.png', import.meta.url).pathname, '--out', tile]);
   for (let i = 1; i < Number(process.env.FILL); i++) await link(tile, join(dir, `zz-fill-${String(i).padStart(5, '0')}.jpg`));
@@ -92,7 +100,10 @@ if (process.env.PERF_FOOTPRINT) {
       if (mb < 200) continue; // a spare web process, not the page
       if (watched !== pid) console.log(`FOOTPRINT watching web process ${pid}`);
       watched = pid;
-      footprints.push({ at: Date.now(), pid, mb, gfx: gfx === null ? null : Math.round(gfx) });
+      // WebKit's own split of the rest: its allocator (JS objects and the page) and the
+      // Gigacage (ArrayBuffer contents).
+      const category = (name) => { const m = text.match(new RegExp(`^\\s*(\\d+(?:\\.\\d+)?) (MB|GB|KB|B)\\s.*\\s${name}$`, 'm')); return m ? Math.round(Number(m[1]) * ({ GB: 1024, MB: 1, KB: 1 / 1024, B: 0 })[m[2]]) : null; };
+      footprints.push({ at: Date.now(), pid, mb, gfx: gfx === null ? null : Math.round(gfx), mallocMB: category('WebKit malloc'), gigacageMB: category('JS VM Gigacage') });
     }
   }, 500);
 }
@@ -114,7 +125,7 @@ function report(r) {
   if (footprints.length) {
     for (const m of r.marks ?? []) {
       const f = footprints.find(s => s.at >= m.at) ?? footprints[footprints.length - 1];
-      Object.assign(m, { footprintMB: f.mb, graphicsMB: f.gfx });
+      Object.assign(m, { footprintMB: f.mb, graphicsMB: f.gfx, mallocMB: f.mallocMB, gigacageMB: f.gigacageMB });
     }
     const peak = footprints.reduce((a, b) => (b.mb > a.mb ? b : a));
     r.footprint = { peakMB: peak.mb, peakGraphicsMB: peak.gfx, samples: footprints.length };

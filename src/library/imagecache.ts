@@ -11,7 +11,7 @@ interface Entry<T> {
 export class ImageLoadCache<T> {
   private entries = new Map<string, Entry<T>>();
   private inflight = new Map<string, Promise<T>>();
-  private bytes = 0;
+  bytes = 0;
   private generation = 0;
   private preparing: Promise<T> | null = null;
   private nextPreparation: (() => void) | null = null;

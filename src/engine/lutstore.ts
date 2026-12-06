@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The look packs' LUT files, loaded on first use and kept, so switching back is instant.
+// The look packs' LUT files, loaded on first use and kept, so switching back is instant: the most
+// recently used up to LUT_BUDGET_BYTES. Kept without a bound, every look tried in a session stayed
+// parsed in the page and in each engine worker (a film stock is 6.3 MiB): browsing all looks once
+// held 477 MiB in the page and again in the still-render worker, for good (issue #3).
 
 import { useSyncExternalStore } from 'react';
 import { invoke } from '../backend/ipc';
@@ -21,6 +24,61 @@ let base = 'looks/';
 let ids = 0;
 let version = 0;
 const luts = new Map<string, LoadedLut | 'loading' | 'failed'>();
+/** The most bytes of loaded LUTs this thread keeps; the least recently used beyond it are let go and loaded again when asked for. */
+export const LUT_BUDGET_BYTES = 64 * 2 ** 20;
+let budget = LUT_BUDGET_BYTES;
+/** Test hook: a smaller budget. */
+export const setLutBudget = (bytes = LUT_BUDGET_BYTES) => { budget = bytes; };
+const sizes = new Map<string, number>();
+let held = 0;
+/** Counts LUTs let go; unlike `version`, nothing has to redraw for it. */
+let drops = 0;
+/** The bytes of a LUT's tables. */
+function lutBytes(v: unknown, seen = new Set<unknown>()): number {
+  if (!v || typeof v !== 'object' || seen.has(v)) return 0;
+  seen.add(v);
+  if (ArrayBuffer.isView(v)) return v.byteLength;
+  return Object.values(v).reduce((t: number, x) => t + lutBytes(x, seen), 0);
+}
+/** Mark a LUT as just used: it is the last to be let go. */
+function touch(file: string) {
+  const v = luts.get(file);
+  if (v === undefined) return;
+  luts.delete(file);
+  luts.set(file, v);
+}
+function remove(file: string) {
+  held -= sizes.get(file) ?? 0;
+  sizes.delete(file);
+  luts.delete(file);
+  drops++;
+}
+/** Set a file's entry as the most recently used and, on the thread that loads files, keep within the budget. */
+function keep(file: string, value: LoadedLut | 'loading' | 'failed') {
+  held -= sizes.get(file) ?? 0;
+  sizes.delete(file);
+  luts.delete(file);
+  luts.set(file, value);
+  if (typeof value !== 'object') return;
+  const bytes = lutBytes(value);
+  sizes.set(file, bytes);
+  held += bytes;
+  // A worker's copy is let go only when the main thread says (`forgetLut`), so the client
+  // always knows what the worker has.
+  if (mirror) return;
+  for (const [f, v] of luts) {
+    if (held <= budget) break;
+    if (f !== file && typeof v === 'object') remove(f);
+  }
+}
+/** A worker's copy: let go of the LUT the main thread let go of (see engine/assetsync.ts), unless
+ * a newer copy (another id) has arrived since. */
+export function forgetLut(file: string, id: number) {
+  const have = luts.get(file);
+  if (typeof have === 'object' && have.id === id) remove(file);
+}
+/** How many LUTs this thread holds and their bytes, for memory reports. */
+export const lutStats = () => ({ luts: sizes.size, bytes: held });
 /** Loads in flight, so a second caller waits for the same file rather than getting nothing. */
 const inFlight = new Map<string, Promise<void>>();
 const listeners = new Set<() => void>();
@@ -82,7 +140,7 @@ export async function readLut(name: string, data: Blob): Promise<LoadedLut> {
 let mirror = false;
 export const mirrorLuts = () => { mirror = true; };
 export function provideLut(file: string, lut: LoadedLut) {
-  luts.set(file, lut);
+  keep(file, lut);
   version++;
   listeners.forEach((l) => l());
 }
@@ -94,24 +152,25 @@ export function loadedLuts(): [string, LoadedLut][] {
 /** Load a bundled LUT (path under public/looks); resolves when it is in. */
 export async function loadLut(file: string): Promise<LoadedLut | null> {
   const have = luts.get(file);
+  touch(file);
   if (have && have !== 'loading' && have !== 'failed') return have;
   if (mirror) return null;
   if (!have) {
-    luts.set(file, 'loading');
+    keep(file, 'loading');
     inFlight.set(file, (async () => {
       try {
         if (file.startsWith(FUJI_LUT_PREFIX)) {
-          luts.set(file, await bakeFuji(JSON.parse(file.slice(FUJI_LUT_PREFIX.length)) as FujiLutKey));
+          keep(file, await bakeFuji(JSON.parse(file.slice(FUJI_LUT_PREFIX.length)) as FujiLutKey));
         } else if (file.startsWith(USER_LOOKS_DIR)) {
           const { name, blob } = await userLook(file);
-          luts.set(file, await readLut(name, blob));
+          keep(file, await readLut(name, blob));
         } else {
           const url = file.startsWith('/local-looks/') ? encodeURI(file) : base + encodeURI(file);
           const blob = (await get(url, 'blob')) as Blob;
-          luts.set(file, await readLut(file, blob));
+          keep(file, await readLut(file, blob));
         }
       } catch (e) {
-        luts.set(file, 'failed');
+        keep(file, 'failed');
         console.error('look LUT', file, e);
       }
       inFlight.delete(file);
@@ -171,6 +230,7 @@ async function bakeFuji(key: FujiLutKey): Promise<LoadedLut> {
 /** The LUT if it has loaded, else null (and it starts loading; views redraw when it arrives). */
 export function lutFor(file: string): LoadedLut | null {
   const have = luts.get(file);
+  touch(file);
   if (have === undefined) void loadLut(file);
   return have && have !== 'loading' && have !== 'failed' ? have : null;
 }
@@ -178,6 +238,7 @@ export function lutFor(file: string): LoadedLut | null {
 /** Whether a LUT is still on its way (a view should wait rather than draw without it). */
 export const lutPending = (file: string) => {
   const have = luts.get(file);
+  touch(file);
   // Asking starts the load (on the main thread; the worker's copy waits for provideLut).
   if (have === undefined) void loadLut(file);
   return luts.get(file) === undefined || luts.get(file) === 'loading';
@@ -194,3 +255,5 @@ export function useLutVersion(): number {
   );
 }
 export const lutVersion = () => version;
+/** Changes whenever a LUT is let go (the workers' copies follow). */
+export const lutDrops = () => drops;

@@ -2,7 +2,7 @@
 // The page's handle on the still renders' engine (engine/stills.ts): developed thumbnails, look
 // tiles, perspective analysis and export (with its Remove crops). It runs in a
 // worker, started on first use, so none of its GPU work holds up the page.
-import { loadLut } from '../engine/lutstore';
+import { loadLut, lutPending } from '../engine/lutstore';
 import { recipeAssetFiles } from '../film/looks';
 import { AssetSync } from '../engine/assetsync';
 import { StillRenderer, type FromStills, type RemoveInput, type ToStills } from '../engine/stills';
@@ -143,7 +143,10 @@ export class StillClient {
 
   private async render(src: StillSource, recipe: Recipe | null, w: number, h: number, seed: number, removal: RemoveContext | null, jpeg?: number, bits?: 8 | 16) {
     // The look's LUT loads here (the worker's store only mirrors this one), then goes across.
-    for (const file of recipeAssetFiles(recipe)) await loadLut(file);
+    // Loading one can let go of another when many renders load at once (lutstore's budget), so
+    // check they are all held before sending, when the worker's copies are brought up to date.
+    const files = recipeAssetFiles(recipe);
+    for (let i = 0; i < 3 && (i === 0 || files.some(lutPending)); i++) for (const file of files) await loadLut(file);
     if (this.worker) {
       const assets = this.assets.take();
       if (assets) this.send({ type: 'assets', ...assets });
