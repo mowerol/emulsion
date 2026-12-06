@@ -573,6 +573,7 @@ async function probeFilmDev(eng: Engine) {
   const plain = { ...defaultRecipe('neutral', 'straight'), grain: 0, sharpen: 0, captureSharpening: 0, lookEnabled: false, filmVersion: undefined };
   const ref = (await loadLut('film/kodak_portra_400.film'))!.film!;
   const gold = (await loadLut(lookFile('film', 'gold200', 0)!))!.film!;
+  const doublex = (await loadLut(lookFile('film', 'doublex', 0)!))!.film!;
   const pixelUm = 36000 / W;
   const mul = (gain: Float32Array) => img.map((v, i) => v * gain[i]);
   // Edges under a look that is not a film stock (Portra 400's couplers).
@@ -609,6 +610,8 @@ async function probeFilmDev(eng: Engine) {
     ['structureStock', src, pixelUm, { ...v2stock, filmStructure: 100, filmEdges: undefined, filmSoftness: undefined }, gold, true, { softness: 1, softnessScale: 1, edges: 1 }],
     ['structureStockReal', real, realUm, { ...v2stock, filmStructure: 0, filmEdges: 100, filmSoftness: 0 }, gold, true, { softness: 0, softnessScale: 1, edges: 1 }],
     ['structureStockRealBoth', real, realUm, { ...v2stock, filmStructure: 100, filmEdges: undefined, filmSoftness: undefined }, gold, true, { softness: 1, softnessScale: 1, edges: 1 }],
+    // A black and white stock: its three layers are one, so inverting lattice A is singular.
+    ['structureStockBW', src, pixelUm, { ...withLook(v2, 'film', 'doublex'), lookAmount: 100, filmStructure: 100, filmEdges: undefined, filmSoftness: undefined }, doublex, true, { softness: 1, softnessScale: 1, edges: 1 }],
   ] as const) {
     await eng.prepare(recipe);
     eng.readPixels(source, recipe, 64, 40, 1);

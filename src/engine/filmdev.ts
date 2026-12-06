@@ -158,7 +158,12 @@ export const scatterOf = (film: Film) => ({ ...SCATTER_DEFAULTS, ...film.meta.sc
 /**
  * The light whose film exposure (lattice A) is `target`: Newton's method in log10 light from
  * `guess`, on a finite-difference Jacobian (the lattice is piecewise linear, so it lands in a few
- * steps). Where the lattice is flat (below its range) the guess stays.
+ * steps). Where the Jacobian is singular relative to its size, as on a black and white film
+ * whose layers all see the same light (rank 1), the step is the least-squares one along grey,
+ * which keeps the light's colour and moves its level. Where the lattice is flat (below its range)
+ * the guess stays. Each step is at most a decade (MAX_STEP). Singularity is judged against the columns' lengths (Hadamard's bound), not an
+ * absolute value: on the GPU the determinant of a rank-1 Jacobian comes out just non-zero (fused
+ * multiply-adds), and inverting it threw pixels far off, as white and black dots.
  */
 export function exposedFor(film: Film, target: Vec3, guess: Vec3): Vec3 {
   const h = 1e-3;
@@ -171,12 +176,31 @@ export function exposedFor(film: Film, target: Vec3, guess: Vec3): Vec3 {
       return (filmExposure(film, l2.map(v => 10 ** v) as Vec3)[m] - e0[m]) / h;
     }));
     const [a, b, c] = J[0], [d, e, g] = J[1], [p, q, r] = J[2];
-    if (Math.abs(a * (e * r - g * q) - b * (d * r - g * p) + c * (d * q - e * p)) < 1e-12) break;
-    const step = solve3(J, f);
-    l = l.map((v, i) => v - step[i]) as Vec3;
+    const det = a * (e * r - g * q) - b * (d * r - g * p) + c * (d * q - e * p);
+    const size = Math.hypot(a, d, p) * Math.hypot(b, e, q) * Math.hypot(c, g, r);
+    if (Math.abs(det) <= SINGULAR * size) {
+      // Along grey: the exposure moves by J·(1, 1, 1) per unit of log light.
+      const grey = J.map(row => row[0] + row[1] + row[2]);
+      const gg = grey[0] ** 2 + grey[1] ** 2 + grey[2] ** 2;
+      if (gg < 1e-12) break;
+      const s = Math.max(-MAX_STEP, Math.min(MAX_STEP, (f[0] * grey[0] + f[1] * grey[1] + f[2] * grey[2]) / gg));
+      l = l.map(v => Math.min(LIGHT_MAX, v - s)) as Vec3;
+      continue;
+    }
+    const step = solve3(J, f), m = Math.max(...step.map(Math.abs)), k = m > MAX_STEP ? MAX_STEP / m : 1;
+    l = l.map((v, i) => Math.min(LIGHT_MAX, v - k * step[i])) as Vec3;
   }
   return l.map(v => 10 ** v) as Vec3;
 }
+
+/** `exposedFor`'s largest step, in decades of light, and the most light it returns (log10). From
+ * no light (a Fit source's Lanczos3 undershoot at a hard edge goes below zero), the lattice is
+ * flat and an unbounded step threw the light to infinity: white chips along edges at Fit. */
+export const MAX_STEP = 1, LIGHT_MAX = 4;
+
+/** `exposedFor`'s threshold on |det J| over its columns' lengths: 0 on a black and white film,
+ * 0.83 or more on every colour film in the pack. */
+export const SINGULAR = 1e-4;
 
 /**
  * Film structure (film version 2) on the light the film sees, after every scene adjustment, as

@@ -83,6 +83,33 @@ describe('Film structure on the light the film sees (film version 2)', () => {
     }
   });
 
+  it('stays finite and dark from no light (a Fit source undershoots below zero at hard edges)', () => {
+    const gold = load('kodak_gold_200');
+    const dark = filmExposure(gold, [0, 0, 0]);
+    for (const guess of [[0, 0, 0], [0, 0.03, 0.02], [0.04, 0, 0.03]] as Vec3[]) for (const lift of [0.05, 0.3, 1]) {
+      const got = exposedFor(gold, dark.map(v => v + lift) as Vec3, guess);
+      for (const v of got) { expect(Number.isFinite(v)).toBe(true); expect(v).toBeLessThan(10); }
+    }
+  });
+
+  it('inverts a black and white film’s table, whose layers all see the same light', () => {
+    // Its three layers are one sensitivity, so the Jacobian has rank 1: Newton's 3 × 3 step is
+    // singular (on the GPU, fused rounding left it just non-zero and threw pixels far off: white
+    // and black dots), and the light moves along grey instead.
+    for (const name of ['kodak_doublex', 'kodak_trix']) {
+      const film = load(name);
+      for (const g of [0.0005, 0.01, 0.18, 2, 8]) for (const shift of [-0.3, 0.05, 0.4]) {
+        const x: Vec3 = [g * 1.1, g, g * 0.85];
+        const target = filmExposure(film, x).map(v => v + shift) as Vec3;
+        const got = exposedFor(film, target, x);
+        const e = filmExposure(film, got);
+        for (let k = 0; k < 3; k++) expect(e[k]).toBeCloseTo(target[k], 3);
+        // Its colour is kept: only the level moves.
+        expect(got[0] / got[1]).toBeCloseTo(x[0] / x[1], 6);
+      }
+    }
+  });
+
   it('on a stock, its own per-pixel couplers then develop darktable’s spatial result', () => {
     for (const [name, softness] of [['kodak_gold_200', 0], ['fujifilm_velvia_100', 0], ['kodak_gold_200', 1], ['fujifilm_velvia_100', 0.6]] as const) {
       const film = load(name);
