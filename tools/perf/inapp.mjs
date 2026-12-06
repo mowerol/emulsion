@@ -70,6 +70,32 @@ if (process.env.PERF_BINARY) {
   command = resolve(`src-tauri/target/${packaged === 'debug' ? 'debug' : 'release'}/emulsion`);
   args = [];
 }
+// PERF_FOOTPRINT=1 samples the memory macOS charges this run's web process every 500 ms: WebKit
+// kills it and reloads the page above 8192 MB (issue #3), and that total includes the GPU
+// memory WebGL uses, which the engine's own texture count only estimates. The web process isn't
+// a child of the app, so it is the WebContent process that appeared after the app started.
+const webContents = async () => (await promisify(execFile)('pgrep', ['-f', 'com.apple.WebKit.WebContent']).catch(() => ({ stdout: '' }))).stdout.split('\n').filter(Boolean).map(Number);
+const before = new Set(process.env.PERF_FOOTPRINT ? await webContents() : []);
+const footprints = [];
+let footprintTimer;
+if (process.env.PERF_FOOTPRINT) {
+  const t0 = Date.now();
+  let watched = null;
+  footprintTimer = setInterval(async () => {
+    const ours = (await webContents()).filter(p => !before.has(p));
+    if (watched && !ours.includes(watched)) { console.log(`FOOTPRINT web process ${watched} is gone (killed or reloaded) at ${((Date.now() - t0) / 1000).toFixed(1)} s`); watched = null; }
+    for (const pid of ours) {
+      const text = (await promisify(execFile)('footprint', ['-p', String(pid)]).catch(() => ({ stdout: '' }))).stdout;
+      const total = text.match(/Footprint: (\d+) MB/), graphics = text.match(/^\s*(\d+(?:\.\d+)?) (MB|GB|KB)\s.*Owned physical footprint \(unmapped\) \(graphics\)/m);
+      if (!total) continue;
+      const mb = Number(total[1]), gfx = graphics ? Number(graphics[1]) * ({ GB: 1024, MB: 1, KB: 1 / 1024 })[graphics[2]] : null;
+      if (mb < 200) continue; // a spare web process, not the page
+      if (watched !== pid) console.log(`FOOTPRINT watching web process ${pid}`);
+      watched = pid;
+      footprints.push({ at: Date.now(), pid, mb, gfx: gfx === null ? null : Math.round(gfx) });
+    }
+  }, 500);
+}
 const child = spawn(command, args, {
   cwd: new URL('../..', import.meta.url).pathname, detached: true, stdio: ['ignore', 'pipe', 'pipe'],
   env,
@@ -83,6 +109,17 @@ const FPS = Number(process.env.PERF_FPS ?? 40), FREEZE = Number(process.env.PERF
 // no frame longer than 25 ms (one dropped), and no frame showing an older value than was input.
 const UI_FPS = Number(process.env.PERF_UI_FPS ?? 58), UI_GAP = Number(process.env.PERF_UI_GAP ?? 25);
 function report(r) {
+  // Pair each step the driver marked (`marks`: label and wall time) with the web process's
+  // footprint sampled nearest after it.
+  if (footprints.length) {
+    for (const m of r.marks ?? []) {
+      const f = footprints.find(s => s.at >= m.at) ?? footprints[footprints.length - 1];
+      Object.assign(m, { footprintMB: f.mb, graphicsMB: f.gfx });
+    }
+    const peak = footprints.reduce((a, b) => (b.mb > a.mb ? b : a));
+    r.footprint = { peakMB: peak.mb, peakGraphicsMB: peak.gfx, samples: footprints.length };
+    console.log(`FOOTPRINT peak ${peak.mb} MB (graphics ${peak.gfx} MB) of WebKit's 8192 MB limit`);
+  }
   console.log(JSON.stringify(r, null, 1));
   if (r.error) return 1;
   // Cold Z → sharp frame budget, independent of the slider throughput checks.
@@ -135,6 +172,7 @@ const finish = (code) => {
   if (done) return;
   done = true;
   clearInterval(focusTimer);
+  clearInterval(footprintTimer);
   try { process.kill(-child.pid, 'SIGTERM'); } catch { /* gone */ }
   setTimeout(() => process.exit(code), 500);
 };

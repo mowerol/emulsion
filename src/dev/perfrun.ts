@@ -18,6 +18,7 @@ import { setDetailOrder } from '../ui/detailorder';
 import { newEllipse, newMask } from '../film/masks';
 import { setMaskUi } from '../ui/maskui';
 import { perfClient } from '../ui/developclient';
+import { useNoiseJobs } from '../library/noise';
 import type { PreparationStat, FrameStat } from '../engine/developloop';
 import { iterationsFor } from '../engine/capture';
 import { resolveFrame } from '../film/crop';
@@ -1637,6 +1638,69 @@ export async function run(which: string) {
       await settle(800, 30000);
       await pass('z100:');
       out.zoomOut = await click(key('z'));
+    }
+    // ainoise (only when asked): Oli's reload of 2026-12-05 (issue #3). With AI Noise Reduction on
+    // (give the photo's recipe in VITE_PERF_RECIPE), zoom to 100%, sweep its Amount quickly,
+    // reset it to 100 as a double-click does, then drag Sharpening and its Masking with the mask
+    // shown, VITE_PERF_AINOISE_ROUNDS times. Each step is marked with the engine's texture count
+    // and wall time; PERF_FOOTPRINT=1 pairs it with the web process's footprint.
+    if (only.includes('ainoise')) {
+      const MiB = 2 ** 20, rounds = Number(import.meta.env.VITE_PERF_AINOISE_ROUNDS ?? 3);
+      const marks: { label: string; at: number; engineMiB: number | null; textures: number | null; peakMiB: number | null; srcW: number; census?: unknown }[] = [];
+      const mark = async (label: string) => {
+        const at = Date.now(), m = perfClient?.memory ?? null;
+        const census = (await perfClient?.captureState().catch(() => null))?.census?.slice(0, 14);
+        marks.push({ label, at, engineMiB: m && Math.round(m.bytes / MiB), textures: m?.textures ?? null, peakMiB: m && Math.round(m.peakBytes / MiB), srcW: lastSrcW, census });
+        logToTerminal('info', `perf: ${label}: engine ${m ? Math.round(m.bytes / MiB) : '?'} MiB in ${m?.textures ?? '?'} textures`);
+      };
+      out.marks = marks;
+      const noiseIdle = async () => {
+        const t = performance.now();
+        await wait(300);
+        while (Object.values(useNoiseJobs.getState().jobs).some(j => j.pending) && performance.now() - t < 180000) await wait(100);
+        await settle(1000, 30000);
+      };
+      const amount = (v: number) => editActive(r => ({ ...(r ?? defaultRecipe()), noiseReduction: { ...(r ?? defaultRecipe()).noiseReduction!, amount: v } }));
+      if (!activePhoto()?.recipe?.noiseReduction?.enabled) throw Error('ainoise needs a recipe with AI Noise Reduction on (VITE_PERF_RECIPE)');
+      await noiseIdle();
+      await mark('fit');
+      const fullW = useApp.getState().developSize!.W;
+      key('z')();
+      const z0 = performance.now();
+      while (lastSrcW !== fullW && performance.now() - z0 < 120000) await wait(50);
+      await noiseIdle();
+      await mark('100%');
+      for (let round = 0; round < rounds; round++) {
+        for (let i = 0; i < 3; i++) { await sliderDrag('noise-amount', 'refine', 90); await mark(`${round}: AI NR amount sweep ${i + 1}`); }
+        amount(100); await settle(600, 30000); await mark(`${round}: AI NR amount reset to 100`);
+        await sliderDrag('noise-amount', 'refine', 90); await mark(`${round}: AI NR amount sweep after reset`);
+        await sliderDrag('sharpen', 'refine'); await mark(`${round}: Sharpening drag`);
+        useApp.setState({ sharpenMask: true });
+        await sliderDrag('sharpenMasking', 'refine'); await mark(`${round}: Masking drag, mask shown`);
+        useApp.setState({ sharpenMask: false });
+        await settle(600, 30000); await mark(`${round}: mask hidden`);
+      }
+      await wait(8000);
+      await mark('rest 8 s');
+    }
+    // zoomback (only when asked): zoom to 100%, rest, zoom back to Fit and drag Texture, then
+    // Dehaze, VITE_PERF_ZOOMBACK_MS (default 300) later: the first drags at Fit after 100%, whose
+    // working targets are made ahead only while the view is at Fit (Engine.prepareSteps).
+    if (only.includes('zoomback')) {
+      const fullW = useApp.getState().developSize!.W, delay = Number(import.meta.env.VITE_PERF_ZOOMBACK_MS ?? 300);
+      key('z')();
+      const z0 = performance.now();
+      while (lastSrcW !== fullW && performance.now() - z0 < 120000) await wait(50);
+      await settle(1000, 30000);
+      await wait(3000);
+      key('z')();
+      await settle(400, 30000);
+      await wait(delay);
+      out.zoombackTexture = await sliderDrag('texture', 'refine');
+      await wait(delay);
+      out.zoombackDehaze = await sliderDrag('dehaze', 'refine');
+      await wait(3000);
+      out.laterTexture = await sliderDrag('texture', 'refine');
     }
     // step (only when asked): arrow-key through the folder's photos, forward then back, one every
     // VITE_PERF_STEP_MS (default 1700, Oli's pace when his 0.1.8 was killed for memory, issue #3),

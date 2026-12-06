@@ -26,7 +26,7 @@ import { framePixels, resolveFrame, type Crop, type Rect } from '../film/crop';
 import type { WarmStage } from './warm';
 import { provideLut, type LoadedLut } from './lutstore';
 import { adoptUserLooks } from '../film/looks';
-import { trackTextures } from '../dev/gpumemory';
+import { textureCensus, trackTextures, type CensusRow } from '../dev/gpumemory';
 
 /** How long the view must stay still before a zoom or pan builds the full-resolution region it needs. */
 export const VIEW_SETTLE_MS = 180;
@@ -45,6 +45,13 @@ const PREPARE_BATCH_PASSES = 4;
 const PREPARE_BATCH_MS = 4;
 /** Long edge of the small render the histogram is counted from. */
 const HISTOGRAM_EDGE = 384;
+/**
+ * Past this much texture memory the loop stops making working images ahead of a drag and frees
+ * the ones it made (Engine.relieveMemory). macOS charges the page for its GPU memory and kills it
+ * above 8 GB (issue #3); the engine's count is ~1.5 GB short of what WebKit charges for it, and the
+ * rest of the page takes 1.3 GB or more, so 3 GiB here is about 6 GB there.
+ */
+export const PREPARE_BUDGET_BYTES = 3 * 2 ** 30;
 /** Wait this long after the last change before counting, so dragging stays smooth. */
 const HISTOGRAM_DELAY_MS = 120;
 const WARM_RETRY_MS = 80;
@@ -132,7 +139,7 @@ export interface FrameStat { seq: number; start: number; cpu: number; done: numb
   captureCache?: Engine['captureCacheStat']; memory?: { retainedMiB: number; peakMiB: number }; denoise?: Engine['profiledWork'];
   /** Why this frame leaves another render owed: live, moving, draft and the parts of `Engine.inexact`. */
   pending?: string[]; region?: Engine['regionStat'] }
-export interface CaptureState { cache: Engine['captureCacheStat']; work: CaptureWork; memory?: FrameStat['memory'] }
+export interface CaptureState { cache: Engine['captureCacheStat']; work: CaptureWork; memory?: FrameStat['memory']; census?: CensusRow[] }
 
 export type FromLoop =
   | { type: 'removeSource'; id: number; path: string; noise: boolean; capture: boolean }
@@ -383,7 +390,8 @@ export class DevelopLoop {
     if (m.call === 'captureState') {
       const memory = this.memory?.();
       const value: CaptureState = { cache: this.engine.captureCacheStat, work: { ...this.engine.captureWork },
-        memory: memory ? { retainedMiB: memory.bytes / 2 ** 20, peakMiB: memory.peakBytes / 2 ** 20 } : undefined };
+        memory: memory ? { retainedMiB: memory.bytes / 2 ** 20, peakMiB: memory.peakBytes / 2 ** 20 } : undefined,
+        census: import.meta.env.VITE_PERF ? textureCensus() : undefined };
       this.post({ type: 'reply', id: m.id, ok: true, value });
       return;
     }
@@ -753,6 +761,8 @@ export class DevelopLoop {
       if (!source) return;
       const whole = (st.whole !== null ? this.sources.get(st.whole) : undefined) ?? source;
       if (!this.held && !this.renderPending && this.engine.idle()) {
+        const memory = this.memory?.();
+        if (memory && memory.bytes > PREPARE_BUDGET_BYTES) { this.engine.relieveMemory(); return; }
         try {
           if (!measured) { this.engine.measureAhead(whole, (this.state ?? st).saved); measured = true; }
           else {
