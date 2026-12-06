@@ -755,18 +755,24 @@ export class Engine {
     const add = (n: number, precise: boolean, single: boolean | 'rg') => {
       for (let i = 0; i < n; i++) wanted.push([w, h, true, precise, single]);
     };
+    // Zoomed in (a region shown at full resolution), a drag develops the region, not the
+    // Fit-size photo, so the Fit-size targets (13 RGBA32F, ~360 MiB on a 20 MP photo) would only
+    // add to the memory macOS counts against the page and kills it for above 8 GB (issue #3).
+    // keepSpares frees them; they are made again while idle once the view is back at Fit
+    // (zooming out frees the region).
+    const fit = !this.regionMade;
     // dehazeTargets: six RGBA and three one-channel, 32-bit.
-    if (!L.dh || L.dh.w !== w || L.dh.h !== h) { add(6, true, false); add(3, true, true); }
+    if (fit && (!L.dh || L.dh.w !== w || L.dh.h !== h)) { add(6, true, false); add(3, true, true); }
     // eqTargets (two RGBA, four one-channel), the coarse capture (two RG) and the photo's
     // boundary (one RG), as a screen render's textureMap makes them.
     const eqFits = !!L.eq && L.eq.w === w && L.eq.h === h;
-    if (!eqFits) { add(2, g.float32, false); add(4, g.float32, true); }
-    if (!eqFits || !L.eq!.coarse) add(2, true, 'rg');
+    if (fit && !eqFits) { add(2, g.float32, false); add(4, g.float32, true); }
+    if (fit && (!eqFits || !L.eq!.coarse)) add(2, true, 'rg');
     const b = L.textureBoundaries.get(-1);
-    if (!b || b.target.w !== w || b.target.h !== h) add(1, true, 'rg');
+    if (fit && (!b || b.target.w !== w || b.target.h !== h)) add(1, true, 'rg');
     // Colour's live analysis and its exact preview/regional targets, one allocation per
     // idle step. They are the buffers a cold activation/release would otherwise make at once.
-    if (!L.ce || L.ce.w !== w || L.ce.h !== h) add(5, true, false);
+    if (fit && (!L.ce || L.ce.w !== w || L.ce.h !== h)) add(5, true, false);
     const ratio = Math.min(1, LIVE_ANALYSIS_EDGE / Math.max(w, h));
     const cw = Math.max(1, Math.round(w * ratio)), ch = Math.max(1, Math.round(h * ratio));
     if (!L.ceDraft?.ce || L.ceDraft.ce.w !== cw || L.ceDraft.ce.h !== ch)
@@ -782,6 +788,16 @@ export class Engine {
         for (let i = 0; i < 5; i++) wanted.push([region.w, region.h, true, true, false]);
     }
     return g.keepSpares(wanted).map((s) => () => g.reserve(...s));
+  }
+
+  /**
+   * Free what is kept only to make the next drag start faster: the targets reserved ahead
+   * (prepareSteps) and denoise (profiled)'s working images. For when texture memory is past the
+   * develop loop's budget (PREPARE_BUDGET_BYTES): nothing on screen depends on them.
+   */
+  relieveMemory() {
+    this.gpu.freeSpares();
+    this.denoiser?.dispose();
   }
 
   release(src: Source | null | undefined) {
@@ -1389,9 +1405,24 @@ export class Engine {
     let complete = false;
     this.captureBuilding = true;
     try {
-      const input = yield* this.profiledSteps(this.aiBlended(src, recipe, this.fullCapture), recipe, this.fullCapture, false);
-      const tex = yield* this.captureSteps(input, iterations, this.fullCapture);
+      const c = this.fullCapture;
+      // A finished result is all a render needs. Its inputs (the AI noise reduction blend and
+      // denoise (profiled), full-size) are freed once it is built, so they are not remade here.
+      if (!building && c.csOut) {
+        this.captureWork.hits++;
+        complete = true;
+        return { ...src, tex: c.csOut.tex, denoised: undefined, captureApplied: true };
+      }
+      const input = yield* this.profiledSteps(this.aiBlended(src, recipe, c), recipe, c, false);
+      // Once denoise (profiled) has made its own result, the blend it read is done with.
+      if (c.noiseMade && input.tex !== c.noiseMade.out.tex) { this.gpu.free(c.noiseMade.out); c.noiseMade = null; }
+      const tex = yield* this.captureSteps(input, iterations, c);
       if (building) this.captureBuildMs = performance.now() - started;
+      // Every input change (the blend's Amount, denoise, Capture) clears this cache and rebuilds
+      // from the start, so the inputs are never reused: free them (~310 MiB on a 20 MP photo,
+      // memory macOS counts against the page and kills it for above 8 GB, issue #3).
+      if (c.noiseMade) { this.gpu.free(c.noiseMade.out); c.noiseMade = null; }
+      if (c.profMade) { this.gpu.free(c.profMade.out); c.profMade = null; }
       complete = true;
       return { ...src, tex, denoised: undefined, captureApplied: true };
     } finally {

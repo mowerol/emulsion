@@ -4,6 +4,18 @@
 // memory passes macOS's limit (issue #3). It wraps WebGL2's prototype, so it is installed once
 // per thread (the page and the develop worker each have their own) and later calls share it.
 type Reader = () => { textures: number; bytes: number; peakBytes: number };
+/** One group of live textures of the same size and maker, largest first (dev timing runs only). */
+export interface CensusRow { mib: number; n: number; size: string; made: string }
+// Timing runs (VITE_PERF) note who made each texture of 8 MiB or more, so a memory report can say
+// which stage holds it; the stack is too costly to take in the app itself.
+const TAG = !!import.meta.env.VITE_PERF;
+const makers = new Map<WebGLTexture, string>();
+const madeBy = () => (new Error().stack ?? '').split('\n').map(l => l.trim())
+  .filter(l => l && !/gpumemory|perfrun|^(Error|wrap|level)\b|texImage|texStorage|generateMipmap/.test(l))
+  .slice(0, 4).map(l => l.replace(/^(\S*?)@.*\/([^/?]+?)(?:\?[^:]*)?:(\d+):\d+$/, '$1 $2:$3').replace(/^at /, '')).join(' < ');
+let census: () => CensusRow[] = () => [];
+/** Live textures of 8 MiB or more grouped by size and maker (empty outside timing runs). */
+export const textureCensus = () => census();
 let installed: Reader | null = null;
 
 export function trackTextures(): Reader {
@@ -27,6 +39,7 @@ function install(): Reader {
     const levels = live.get(tex)!, previous = levels.get(i);
     bytes += w * h * d * b - (previous ? previous.w * previous.h * previous.d * previous.b : 0);
     levels.set(i, { w, h, d, b });
+    if (TAG && i === 0 && w * h * d * b >= 8 * 2 ** 20) makers.set(tex, `${w}x${h}${d > 1 ? `x${d}` : ''}x${b}B ${madeBy()}`);
     peakBytes = Math.max(peakBytes, bytes);
   };
   wrap('activeTexture', (gl, a) => { state(gl).unit = a[0] - gl.TEXTURE0; });
@@ -36,7 +49,18 @@ function install(): Reader {
   wrap('texStorage2D', (gl, a) => { for (let i = 0; i < a[1]; i++) level(gl, a[0], i, Math.max(1, a[3] >> i), Math.max(1, a[4] >> i), 1, bpp(a[2])); });
   wrap('texStorage3D', (gl, a) => { for (let i = 0; i < a[1]; i++) level(gl, a[0], i, Math.max(1, a[3] >> i), Math.max(1, a[4] >> i), a[0] === gl.TEXTURE_3D ? Math.max(1, a[5] >> i) : a[5], bpp(a[2])); });
   wrap('generateMipmap', (gl, a) => { const first = live.get(bound(gl, a[0])!)?.get(0); if (!first) return; for (let i = 1; (first.w >> (i - 1)) > 1 || (first.h >> (i - 1)) > 1; i++) level(gl, a[0], i, Math.max(1, first.w >> i), Math.max(1, first.h >> i), first.d, first.b); });
-  wrap('deleteTexture', (_, a) => { const levels = live.get(a[0]); if (levels) for (const p of levels.values()) bytes -= p.w * p.h * p.d * p.b; live.delete(a[0]); });
+  wrap('deleteTexture', (_, a) => { const levels = live.get(a[0]); if (levels) for (const p of levels.values()) bytes -= p.w * p.h * p.d * p.b; live.delete(a[0]); makers.delete(a[0]); });
+  census = () => {
+    const rows = new Map<string, CensusRow>();
+    for (const [tex, levels] of live) {
+      const tag = makers.get(tex); if (!tag) continue;
+      const b = [...levels.values()].reduce((n, p) => n + p.w * p.h * p.d * p.b, 0);
+      const [size, ...made] = tag.split(' ');
+      const row = rows.get(tag) ?? { mib: 0, n: 0, size, made: made.join(' ') };
+      row.mib += b / 2 ** 20; row.n++; rows.set(tag, row);
+    }
+    return [...rows.values()].map(r => ({ ...r, mib: Math.round(r.mib) })).sort((a, b) => b.mib - a.mib);
+  };
   return () => ({ textures: live.size, bytes, peakBytes });
 }
 
