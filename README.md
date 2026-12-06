@@ -10,7 +10,7 @@ Emulsion builds on the open-source photography community's work:
 
 - **darktable:** most tone, colour, detail, noise reduction, grain, retouch, mask and lens-correction processing.
 - **RawTherapee:** capture and finishing sharpening, post-crop vignette, and perspective correction, the latter also incorporating darktable code.
-- **Spektrafilm, through darktable:** the current Halation and Glow models.
+- **Spektrafilm, through darktable:** the Spectral Film stocks, Film structure, and the current Halation and Glow models.
 - **LibRaw and RawSpeed:** RAW decoding, camera colour matrices and crop data.
 - **RawNIND, SAM 2.1, U²-Net and LaMa:** local AI denoising, object selection, sky selection and removal; model assets are installed separately.
 - **João Almeida's t3mujinpack and Pat David / G'MIC:** bundled film LUT collections.
@@ -18,6 +18,22 @@ Emulsion builds on the open-source photography community's work:
 See [Open-source foundations](docs/OPEN_SOURCE.md) for the feature-by-feature map,
 including file/metadata libraries, interface assets, frameworks and local experiments.
 [NOTICE.md](NOTICE.md) records upstream commits, licences, copyright and changes.
+
+## Spectral Film
+
+Spectral Film renders film stocks with [spektrafilm](https://github.com/andreavolpato/spektrafilm), Andrea Volpato's spectral simulation of film, through darktable's port of it. It follows film from end to end: the scene's light exposes the film's three layers, light scatters inside the emulsion, the film develops (its DIR couplers hold back the other layers and sharpen edges), the negative is printed on paper, and the print is scanned.
+
+Emulsion runs darktable's code ahead of time and bakes each stock into lookup tables, so the film renders per pixel on the GPU and sliders stay smooth; on a test crop it matches darktable within 0.37/255 on average. **Film structure** (100 is the film's own) adds the parts that depend on neighbouring pixels, the scatter and the couplers' spread, in a separate pass, in darktable's order.
+
+Where Emulsion differs from native spektrafilm and darktable, on purpose:
+
+- **Grain and Halation start at 0.** Grain is Emulsion's own Film grain; Halation is darktable's model.
+- **No scanner sharpening.** Emulsion sharpens afterwards, with Capture sharpening and Sharpening, as darktable advises when you sharpen downstream.
+- **No glare**, as in darktable: it is the viewing room's light, not the film.
+- **Your exposure, not an automatic one**, and a 36 mm frame, as in darktable.
+- **Slides** are scanned with darktable's automatic black and white levels.
+
+[docs/SPECTRAL_FILM.md](docs/SPECTRAL_FILM.md) explains how Emulsion runs it and lists every difference with its reason.
 
 ## Status
 
@@ -128,6 +144,7 @@ node tools/browser-tests/treatment-filters.mjs workspace  # retired Classic pref
 ```
 
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how the app and the film pipeline fit together, and where new modules go.
+- [docs/SPECTRAL_FILM.md](docs/SPECTRAL_FILM.md): how Spectral Film runs spektrafilm, and where it differs from native spektrafilm and darktable.
 - [docs/PORTING.md](docs/PORTING.md): how to bring in code from darktable and other open-source projects, and how to credit it.
 - [docs/OPEN_SOURCE.md](docs/OPEN_SOURCE.md): which projects contribute to each app feature, bundled assets and dependencies.
 - [tools/denoise/README.md](tools/denoise/README.md): opt-in native AI noise reduction experiment, benchmarks and neutral comparison reports.
