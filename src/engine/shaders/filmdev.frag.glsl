@@ -70,17 +70,28 @@ vec3 stockDelta(vec3 e, vec3 spatial) {
 }
 
 // The light whose film exposure is target: lattice A inverted by Newton's method in log10 light
-// from guess (engine/filmdev.ts exposedFor).
+// from guess (engine/filmdev.ts exposedFor). A Jacobian singular for its size (a black and white
+// film's three identical layers) steps along grey instead: its determinant comes out just
+// non-zero here (fused multiply-adds), and inverting it made white and black dots.
 vec3 exposedFor(vec3 target, vec3 guess) {
-  const float h = 1e-3, LOG2_10 = 3.321928094887362;
+  const float h = 1e-3, LOG2_10 = 3.321928094887362, SINGULAR = 1e-4, MAX_STEP = 1.0, LIGHT_MAX = 4.0;
   vec3 l = log2(max(guess, vec3(1e-6))) / LOG2_10;
   for (int it = 0; it < 3; it++) {
     vec3 e0 = filmExposure(exp2(l * LOG2_10));
     mat3 J = mat3((filmExposure(exp2((l + vec3(h, 0.0, 0.0)) * LOG2_10)) - e0) / h,
                   (filmExposure(exp2((l + vec3(0.0, h, 0.0)) * LOG2_10)) - e0) / h,
                   (filmExposure(exp2((l + vec3(0.0, 0.0, h)) * LOG2_10)) - e0) / h);
-    if (abs(determinant(J)) < 1e-12) break;
-    l -= inverse(J) * (e0 - target);
+    vec3 f = e0 - target;
+    if (abs(determinant(J)) <= SINGULAR * length(J[0]) * length(J[1]) * length(J[2])) {
+      vec3 grey = J[0] + J[1] + J[2];
+      float gg = dot(grey, grey);
+      if (gg < 1e-12) break;
+      l = min(l - vec3(clamp(dot(f, grey) / gg, -MAX_STEP, MAX_STEP)), vec3(LIGHT_MAX));
+      continue;
+    }
+    vec3 step = inverse(J) * f;
+    float m = max(max(abs(step.x), abs(step.y)), abs(step.z));
+    l = min(l - step * (m > MAX_STEP ? MAX_STEP / m : 1.0), vec3(LIGHT_MAX));
   }
   return exp2(l * LOG2_10);
 }
