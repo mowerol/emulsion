@@ -106,18 +106,22 @@ static bool dng_cam_xyz(LibRaw *raw, float out[3][3]) {
   }
   if (pick < 0) return false;
   const libraw_dng_color_t &d = c.dng_color[pick];
+  // LibRaw sets the parsed-field bits only on its per-IFD copies (tiff_ifd), never on these, so
+  // presence is judged from the values: CameraCalibration is copied here only when the file has
+  // one (otherwise all zero), and AnalogBalance defaults to 1. Apple ProRAW records its white
+  // balance in AnalogBalance (AsShotNeutral 1, 1, 1); without it the as-shot white is far off.
   double cc[3][3];
-  const bool calibrated = d.parsedfields & LIBRAW_DNGFM_CALIBRATION;
-  bool any = false;
+  bool any = false, calibrated = false;
   for (int i = 0; i < 3; i++)
     for (int j = 0; j < 3; j++) {
-      cc[i][j] = calibrated ? d.calibration[i][j] : (i == j);
       any |= d.colormatrix[i][j] != 0;
+      calibrated |= d.calibration[i][j] != 0;
     }
   if (!any) return false;
-  const bool balanced = c.dng_levels.parsedfields & LIBRAW_DNGFM_ANALOGBALANCE;
+  for (int i = 0; i < 3; i++)
+    for (int j = 0; j < 3; j++) cc[i][j] = calibrated ? d.calibration[i][j] : (i == j);
   for (int i = 0; i < 3; i++) {
-    const double ab = balanced && c.dng_levels.analogbalance[i] > 0 ? c.dng_levels.analogbalance[i] : 1.0;
+    const double ab = c.dng_levels.analogbalance[i] > 0 ? c.dng_levels.analogbalance[i] : 1.0;
     for (int j = 0; j < 3; j++) cc[i][j] *= ab;
   }
   for (int r = 0; r < 3; r++)
