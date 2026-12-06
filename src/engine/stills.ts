@@ -9,7 +9,7 @@ import { Engine, type HalfImage } from './engine';
 import type { Source } from './engine';
 import type { RemoveContext } from './removequeue';
 import type { PatchRequest } from './remove';
-import { provideLut } from './lutstore';
+import { forgetLut, provideLut } from './lutstore';
 import type { Assets } from './assetsync';
 import { adoptUserLooks } from '../film/looks';
 import type { Recipe } from '../film/recipe';
@@ -99,10 +99,14 @@ export class StillRenderer {
         if (s) this.engine.attachCapture(s, m.radius, m.toCam, m.mask);
         break;
       }
-      case 'assets':
+      case 'assets': {
         for (const [file, lut] of m.luts ?? []) provideLut(file, lut);
         if (m.looks) adoptUserLooks(m.looks);
+        // Renders already queued were sent while these were held: let go after them.
+        const drop = m.drop;
+        if (drop?.length) this.queue = this.queue.then(() => { for (const [file, id] of drop) forgetLut(file, id); });
         break;
+      }
       case 'render': this.queue = this.queue.then(() => this.render(m)); break;
       case 'removeInput': this.queue = this.queue.then(() => this.removeInput(m)); break;
       case 'cancel': this.canceled.add(m.id); break;

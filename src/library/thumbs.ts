@@ -19,6 +19,11 @@ const DEVELOPED_EDGE = 384;
 const SETTLE_MS = 400;
 const FETCH_CONCURRENCY = 4;
 const IMAGE_CACHE_BYTES = 512 * 1024 * 1024;
+/** The most bytes of camera and of developed thumbnails kept for frames off screen, least recently
+ * shown let go first (a camera thumbnail is about 50 KB). Kept without a bound, every thumbnail
+ * scrolled past stayed for the session: about 1 GB over a 22,000-photo folder (issue #3). */
+export const ORIGINALS_BYTES = 96 * 2 ** 20;
+export const DEVELOPED_BYTES = 64 * 2 ** 20;
 
 // Decoded half-float images are expensive to produce, especially for RAWs.
 // Keep a bounded session cache so revisiting a photo does not decode it again.
@@ -37,7 +42,7 @@ export function prepareFullImage(path: string, width: number, height: number, ma
 }
 
 interface Original { blob: Blob; url: string }
-interface Developed { key: string; url: string }
+interface Developed { key: string; url: string; path: string; bytes: number }
 interface ThumbJob { path: string; recipe: Recipe | null; seed: number; white: Xy | null; raw: boolean; sourceVersion?: string; framing?: CameraFrame | null }
 const hasRemove = (recipe: Recipe | null) => !!recipe?.retouch.some(s => s.tool === 'remove' && s.opacity > 0);
 
@@ -53,6 +58,8 @@ export class ThumbStore {
   private wants = new Map<string, number>();
   private running = 0;
   private developed = new Map<string, Developed>();
+  private originalBytes = 0;
+  private developedBytes = 0;
   private wanted = new Map<string, ThumbJob>();
   private waitingRemovals = new Map<string, ThumbJob>();
   private latest = new Map<string, ThumbJob>();
@@ -105,6 +112,28 @@ export class ThumbStore {
   /** A frame showing `path` came on screen (paired with `unwant`). */
   watch(path: string) {
     this.wants.set(path, (this.wants.get(path) ?? 0) + 1);
+    // Shown again: the last to be let go.
+    const o = this.originals.get(path);
+    if (o) { this.originals.delete(path); this.originals.set(path, o); }
+    for (const [id, d] of this.developed) if (d.path === path) { this.developed.delete(id); this.developed.set(id, d); }
+  }
+
+  /** Let go of the least recently shown thumbnails beyond the budgets, except those a frame on screen or a fetch still needs. */
+  private trim() {
+    for (const [path, o] of this.originals) {
+      if (this.originalBytes <= ORIGINALS_BYTES) break;
+      if (this.wants.has(path) || this.pinned.has(path) || this.inflight.has(path)) continue;
+      URL.revokeObjectURL(o.url);
+      this.originals.delete(path);
+      this.originalBytes -= o.blob.size;
+    }
+    for (const [id, d] of this.developed) {
+      if (this.developedBytes <= DEVELOPED_BYTES) break;
+      if (this.wants.has(d.path)) continue;
+      URL.revokeObjectURL(d.url);
+      this.developed.delete(id);
+      this.developedBytes -= d.bytes;
+    }
   }
 
   /** A frame that wanted `path` left the screen. */
@@ -126,7 +155,11 @@ export class ThumbStore {
   /** The camera/cached thumbnail of `path`. `onScreen` fetches (frames) leave the queue with their frame. */
   original(path: string, onScreen = false): Promise<Original> {
     const hit = this.originals.get(path);
-    if (hit) return Promise.resolve(hit);
+    if (hit) {
+      this.originals.delete(path);
+      this.originals.set(path, hit);
+      return Promise.resolve(hit);
+    }
     if (!onScreen) this.pinned.add(path);
     let p = this.inflight.get(path);
     if (!p) {
@@ -136,6 +169,8 @@ export class ThumbStore {
           const blob = await thumbnail(path, THUMB_EDGE);
           const o = { blob, url: URL.createObjectURL(blob) };
           this.originals.set(path, o);
+          this.originalBytes += blob.size;
+          this.trim();
           this.emit();
           void this.pump();
           return o;
@@ -224,11 +259,13 @@ export class ThumbStore {
         const epoch = this.removalEpoch.get(path) ?? 0;
         try {
           const orig = await this.original(path, true);
-          const url = await developBlob(orig.blob, job.recipe, job.seed, DEVELOPED_EDGE, job.white, path, job.raw, job.sourceVersion, job.framing);
-          if (this.latest.get(id) !== job) { URL.revokeObjectURL(url); continue; }
+          const out = await developBlob(orig.blob, job.recipe, job.seed, DEVELOPED_EDGE, job.white, path, job.raw, job.sourceVersion, job.framing);
+          if (this.latest.get(id) !== job) continue;
           const prev = this.developed.get(id);
-          if (prev) URL.revokeObjectURL(prev.url);
-          this.developed.set(id, { key, url });
+          if (prev) { URL.revokeObjectURL(prev.url); this.developed.delete(id); this.developedBytes -= prev.bytes; }
+          this.developed.set(id, { key, url: URL.createObjectURL(out), path, bytes: out.size });
+          this.developedBytes += out.size;
+          this.trim();
           this.emit();
         } catch (error) {
           if (error instanceof MissingRemovePatch && this.latest.get(id) === job) {
@@ -267,10 +304,17 @@ export class ThumbStore {
     return this.failed.has(path);
   }
 
+  /** What the store holds, for memory reports. */
+  stats() {
+    return { originals: this.originals.size, originalBytes: this.originalBytes, developed: this.developed.size, developedBytes: this.developedBytes, decodedBytes: decodedImages.bytes, rawPreviews: rawPreviews.size };
+  }
+
   clear() {
     for (const o of this.originals.values()) URL.revokeObjectURL(o.url);
     for (const d of this.developed.values()) URL.revokeObjectURL(d.url);
     this.originals.clear();
+    this.originalBytes = 0;
+    this.developedBytes = 0;
     rawPreviews.clear();
     decodedImages.clear();
     this.developed.clear();
@@ -323,7 +367,7 @@ export async function sourceFromBlob(eng: StillClient, blob: Blob, white: Xy | n
   return { src, w: src.w, h: src.h };
 }
 
-async function developBlob(blob: Blob, recipe: Recipe | null, seed: number, edge: number, white: Xy | null, path: string, raw: boolean, sourceVersion?: string, framing?: CameraFrame | null): Promise<string> {
+async function developBlob(blob: Blob, recipe: Recipe | null, seed: number, edge: number, white: Xy | null, path: string, raw: boolean, sourceVersion?: string, framing?: CameraFrame | null): Promise<Blob> {
   const eng = stillEngine();
   if (!eng) throw new Error('No GPU');
   const { src, w: sw, h: sh } = !recipe && framing
@@ -334,8 +378,7 @@ async function developBlob(blob: Blob, recipe: Recipe | null, seed: number, edge
     const s = Math.min(1, edge / Math.max(w, h));
     const removal = hasRemove(recipe) ? await cachedRemovals(src, recipe!, sourceVersion) : null;
     // Developed and encoded in the still-render worker: none of it on this thread.
-    const out = await eng.jpeg(src, recipe, Math.max(1, Math.round(w * s)), Math.max(1, Math.round(h * s)), seed, 0.88, removal);
-    return URL.createObjectURL(out);
+    return await eng.jpeg(src, recipe, Math.max(1, Math.round(w * s)), Math.max(1, Math.round(h * s)), seed, 0.88, removal);
   } finally {
     eng.release(src);
   }

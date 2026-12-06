@@ -10,7 +10,10 @@
 import { logToTerminal, writeJpeg } from '../backend/api';
 import { Engine, InputMode } from '../engine/engine';
 import { defaultRecipe, normalizeRecipe, type Recipe } from '../film/recipe';
-import { activePhoto, editActive, endLookEdit, importFolderPhotos, startLookEdit, useApp } from '../library/store';
+import { activePhoto, editActive, endLookEdit, importFolderPhotos, setView, startLookEdit, useApp } from '../library/store';
+import { thumbs } from '../library/thumbs';
+import { lutStats } from '../engine/lutstore';
+import { setLookBrowserView } from '../ui/lookbrowser';
 import { photoId } from '../library/copies';
 import { setWorkspace, type ControlGroupId } from '../ui/workspace';
 import { useCatalog } from '../library/catalog';
@@ -1721,6 +1724,85 @@ export async function run(which: string) {
       record('rest');
       const mibs = steps.map(s => s.mib ?? 0);
       out.step = { ms, passes, photos: n, startMiB: mibs[0], maxMiB: Math.max(...mibs), restMiB: mibs[mibs.length - 1], peakMiB: perfClient?.memory ? Math.round(perfClient.memory.peakBytes / MiB) : null, steps };
+    }
+    // soak (only when asked): a long session in a large folder, for page memory that grows
+    // (issue #3). VITE_PERF_SOAK_CYCLES times: scroll the library grid to its end a screen every
+    // VITE_PERF_SOAK_SCROLL_MS (default 400), then open a photo, zoom to 100%, drag Exposure, go
+    // back to Fit and arrow through five photos. Each step is marked with the engine's textures,
+    // what the thumbnail store holds and the DOM's size; PERF_FOOTPRINT=1 adds the web process's
+    // footprint. Run in a folder of real thumbnails: FILL=2000 FILL_REAL=1 inapp.mjs a.RAF,b.RAF soak
+    if (only.includes('soak')) {
+      const MiB = 2 ** 20, cycles = Number(import.meta.env.VITE_PERF_SOAK_CYCLES ?? 3), scrollMs = Number(import.meta.env.VITE_PERF_SOAK_SCROLL_MS ?? 400);
+      const marks: Record<string, unknown>[] = [];
+      const mark = async (label: string) => {
+        const at = Date.now(), m = perfClient?.memory ?? null, t = thumbs.stats(), l = lutStats();
+        const row = { label, at, luts: l.luts, lutMiB: Math.round(l.bytes / MiB), engineMiB: m && Math.round(m.bytes / MiB), textures: m?.textures ?? null, thumbs: t.originals, thumbMiB: Math.round(t.originalBytes / MiB * 10) / 10, developed: t.developed, decodedMiB: Math.round(t.decodedBytes / MiB), rawPreviews: t.rawPreviews, dom: document.getElementsByTagName('*').length, imgs: document.images.length };
+        marks.push(row);
+        logToTerminal('info', `perf: ${JSON.stringify(row)}`);
+      };
+      out.marks = marks;
+      const developed = async () => {
+        for (let i = 0; i < 300 && !(useApp.getState().view === 'develop' && useApp.getState().developSize && perfClient); i++) await wait(100);
+        if (perfClient && perfClient !== watchedClient) { watchedClient = perfClient; watchFrames(); }
+        await settle(1000, 60000);
+      };
+      const n = useApp.getState().photos.length;
+      await mark('start');
+      // VITE_PERF_SOAK_LOOKS=1: first browse every look (Develop › Browse all looks, scrolled to
+      // its end so each tile renders), then step through photos so the develop worker syncs.
+      if (import.meta.env.VITE_PERF_SOAK_LOOKS) {
+        await showGroup('develop');
+        setLookBrowserView('grid');
+        document.querySelector<HTMLButtonElement>('button[aria-label="Browse all looks"]')?.click();
+        await wait(1500);
+        const groups = document.querySelector<HTMLElement>('.look-browser-groups');
+        if (!groups) throw Error('look browser did not open');
+        let box: HTMLElement | null = groups;
+        while (box && box.scrollHeight <= box.clientHeight + 2) box = box.parentElement;
+        if (!box) throw Error('look browser does not scroll');
+        box.scrollTop = 0;
+        await wait(2000);
+        while (box.scrollTop + box.clientHeight < box.scrollHeight - 2) { box.scrollTop += box.clientHeight / 2; await wait(1500); }
+        await wait(4000);
+        const tiles = document.querySelectorAll('canvas[data-tile-key]');
+        out.lookTiles = { tiles: tiles.length, drawn: [...tiles].filter(c => (c as HTMLCanvasElement).width > 1).length };
+        await mark('looks browsed');
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        document.querySelector<HTMLElement>('.look-browser-groups')?.closest('dialog')?.close();
+        await wait(1000);
+        for (let i = 0; i < 3; i++) { key('ArrowRight')(); await wait(1700); }
+        await settle(1000, 60000);
+        await mark('looks: develop stepped');
+      }
+      for (let c = 0; c < cycles; c++) {
+        setView('library');
+        await wait(1500);
+        const el = document.querySelector<HTMLElement>('.library-grid-scroll');
+        if (!el) throw Error('no library grid');
+        el.scrollTop = 0;
+        await wait(scrollMs);
+        while (el.scrollTop + el.clientHeight < el.scrollHeight - 2) { el.scrollTop += el.clientHeight; await wait(scrollMs); }
+        await wait(3000);
+        await mark(`${c}: library scrolled`);
+        useApp.setState({ active: (c * 7) % n });
+        setView('develop');
+        await developed();
+        const fullW = useApp.getState().developSize!.W;
+        key('z')();
+        const z0 = performance.now();
+        while (lastSrcW !== fullW && performance.now() - z0 < 120000) await wait(50);
+        await settle(1000, 60000);
+        await mark(`${c}: 100%`);
+        await sliderDrag('exposure', 'develop', 120);
+        key('z')();
+        await settle(1000, 60000);
+        for (let i = 0; i < 5; i++) { key('ArrowRight')(); await wait(1700); }
+        await settle(1000, 60000);
+        await mark(`${c}: develop stepped`);
+      }
+      setView('library');
+      await wait(8000);
+      await mark('rest in library');
     }
     if (want('clicks')) {
       const tabs: Record<string, unknown> = {};

@@ -342,6 +342,16 @@ client sends them to the worker's copies of the stores (`provideLut`, `adoptUser
   its Remove spots are planned and inferred from the page (`library/removal.ts`
   `prepareRemovals`, native IPC) while each crop's model input is prepared in the worker
   (`removeInput`). Without OffscreenCanvas WebGL2 the same renderer runs on the page.
+- **LUTs in the workers:** only the page loads LUT files (`engine/lutstore.ts`); each worker's
+  store mirrors it (`mirrorLuts`), brought up to date before each render by
+  `engine/assetsync.ts`. The page keeps the most recently used LUTs up to `LUT_BUDGET_BYTES`
+  (64 MiB; a film stock is 6.3 MiB) and loads one again when asked; each sync also names the
+  LUTs it let go (by file and id), and the workers let go of them too. The still worker does so
+  after the renders already queued. Kept without a bound, browsing every look once held 477 MiB
+  in the page and again in the still worker for the rest of the session (issue #3).
+- **Thumbnails** (`library/thumbs.ts`): camera thumbnails and developed thumbnails of frames off
+  screen are kept up to `ORIGINALS_BYTES` and `DEVELOPED_BYTES`, least recently shown let go
+  first; scrolled back into view, they are read again from Rust's disk cache (or developed again).
 
 ## RAW files
 

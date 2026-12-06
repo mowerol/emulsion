@@ -24,7 +24,7 @@ import type { LensMetadata } from './lenscorrection';
 import { histogram } from './histogram';
 import { framePixels, resolveFrame, type Crop, type Rect } from '../film/crop';
 import type { WarmStage } from './warm';
-import { provideLut, type LoadedLut } from './lutstore';
+import { forgetLut, provideLut, type LoadedLut } from './lutstore';
 import { adoptUserLooks } from '../film/looks';
 import { textureCensus, trackTextures, type CensusRow } from '../dev/gpumemory';
 
@@ -123,7 +123,7 @@ export type ToLoop =
   | { type: 'pointer'; held: boolean; brush: boolean; dpr: number }
   | { type: 'motion' }
   | { type: 'warm'; stage: WarmStage }
-  | { type: 'assets'; luts?: [string, LoadedLut][]; looks?: Parameters<typeof adoptUserLooks>[0] }
+  | { type: 'assets'; luts?: [string, LoadedLut][]; drop?: [string, number][]; looks?: Parameters<typeof adoptUserLooks>[0] }
   | { type: 'request'; id: number; call: 'sampleScene'; key: number; u: number; v: number; recipe: Recipe | null }
   | { type: 'request'; id: number; call: 'sampleMaskInput'; key: number; recipe: Recipe; mask: number; box: View }
   | { type: 'request'; id: number; call: 'readPixels'; key: number; recipe: Recipe | null; w: number; h: number; seed: number; frame?: Crop }
@@ -297,6 +297,8 @@ export class DevelopLoop {
         case 'warm': this.warm(m.stage); break;
         case 'assets':
           for (const [file, lut] of m.luts ?? []) provideLut(file, lut);
+          // Sent before the state that no longer needs them; the loop draws only the newest state.
+          for (const [file, id] of m.drop ?? []) forgetLut(file, id);
           if (m.looks) adoptUserLooks(m.looks);
           this.restart();
           break;
