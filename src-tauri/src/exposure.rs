@@ -63,7 +63,8 @@ pub struct CatalogMetadata {
     pub date: Option<String>,
     /// The look a RAW was shot with, for opening it with the matching one: a Fujifilm film
     /// simulation (`lens::fuji_simulation`), or another camera's black and white or sepia
-    /// picture mode (`picture_mode::read`: "bw", "bw-dynamic", "sepia").
+    /// picture mode, from the RAW or the JPEG beside it (`picture_mode::read_with_jpeg`: "bw",
+    /// "bw-dynamic", "sepia").
     pub simulation: Option<&'static str>,
     /// ISO, shutter, aperture and focal lengths, for the Library's filters.
     #[serde(flatten)]
@@ -118,7 +119,7 @@ pub fn catalog(path: &Path) -> CatalogMetadata {
             result.fixed_lens = info.fixed_lens;
         }
         result.simulation = crate::lens::fuji_simulation(path)
-            .or_else(|| crate::picture_mode::read(path).map(|mode| mode.name()));
+            .or_else(|| crate::picture_mode::read_with_jpeg(path).map(|mode| mode.name()));
     }
     result.camera_frame = crate::raf::metadata(path);
     result

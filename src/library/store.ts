@@ -329,8 +329,9 @@ function withCachedMetadata(photo: Photo, cached?: Photo): Photo {
 type CaptureRead = Map<string, { identity: Photo; capture: NonNullable<Photo['capture']>; cameraFrame: CameraFrame | null }>;
 
 /** The version of what reading a capture finds: 2 added other cameras' black and white and sepia
- * picture modes to `simulation` (2026-11-23). */
-const CAPTURE_READ = 2;
+ * picture modes to `simulation` (2026-11-23); 3 reads them from the JPEG beside a RAW that records
+ * none, as the OM-3 keeps its Monochrome Profile only there (2026-12-06). */
+const CAPTURE_READ = 3;
 
 /** Whether a photo's capture metadata still has to be read: never read, read before the lens and
  * capture settings were (catalogs from before 2026-11-23 have no `lens`; a RAW from before
