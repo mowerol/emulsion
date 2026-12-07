@@ -27,7 +27,7 @@ export function TreatmentControls({ photo, hideAmount = false }: { photo: Photo;
   const pick = (pack: PackId, id: StockId) => apply(r => withLook(r, pack, id));
   // One Edit, opening the editor that suits the look (Oli, 2026-11-17):
   // - a Fuji recipe: the Fuji Editor (a saved one in place, any other as a copy);
-  // - a colour Fuji film simulation: the Fuji Editor on that simulation, controls at 0;
+  // - a Fuji film simulation (colour, Acros or Monochrome): the Fuji Editor on that simulation, controls at 0;
   // - Emulsion's other built-in looks: not offered, so their settings stay their own (in
   //   development a built-in is edited in place, from its current settings);
   // - the user's own looks in place, and LUT-pack looks as a copy, in the Look Creator.

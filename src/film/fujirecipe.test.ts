@@ -6,7 +6,7 @@ import { tetrahedral } from '../engine/lut3d';
 import type { Vec3 } from './stocks';
 import { sampleCurve, type CurvePoint, type ToneCurve } from './curve';
 import {
-  FUJI_NEUTRAL, bakeFujiLut, fujiShiftGains, fujiShiftMatrix, fujiSliders, fujiTransform, isNeutralFujiRecipe, normalizeFujiRecipe, steppedControl, withSimControls, FUJI_CONTROLS_DIR, FUJI_SIM_CONTROL_FILES,
+  FUJI_NEUTRAL, bakeFujiLut, fujiRecipeFor, isFujiMonoSim, fujiShiftGains, fujiShiftMatrix, fujiSliders, fujiTransform, isNeutralFujiRecipe, normalizeFujiRecipe, steppedControl, withSimControls, FUJI_CONTROLS_DIR, FUJI_SIM_CONTROL_FILES,
   type FujiControls, type FujiRecipe,
 } from './fujirecipe';
 
@@ -74,6 +74,7 @@ describe('withSimControls', () => {
       expect(ids.has(sim)).toBe(true);
       const files = [...Object.values(own.highlight ?? {}), ...Object.values(own.shadow ?? {}), ...Object.values(own.color ?? {}), ...(own.chromeStrong ? [own.chromeStrong] : [])];
       for (const f of files) expect(existsSync(`public/looks/${FUJI_CONTROLS_DIR}${own.dir}${f}`)).toBe(true);
+      for (const f of [...Object.values(own.wc ?? {}), ...Object.values(own.mg ?? {})]) expect(existsSync(`public/looks/${FUJI_CONTROLS_DIR}${f}`)).toBe(true);
     }
   });
 });
@@ -139,6 +140,57 @@ describe('bakeFujiLut', () => {
   });
 });
 
+describe('black and white simulations', () => {
+  it('are Acros and Monochrome, plain and with a filter, not Sepia or a colour simulation', () => {
+    for (const s of ['acros', 'acros-ye', 'acros-r', 'acros-g', 'monochrome', 'monochrome-ye', 'monochrome-r', 'monochrome-g']) expect(isFujiMonoSim(`emulsion-fuji-${s}`), s).toBe(true);
+    for (const s of ['emulsion-fuji-sepia', 'emulsion-fuji-classic-chrome', 'emulsion-bw-classic', null, undefined]) expect(isFujiMonoSim(s), String(s)).toBe(false);
+  });
+  it('take the tone controls through their effect on grey, as one curve on each channel', () => {
+    // A control that tints as it brightens: on grey its channels average +0.02.
+    const tinting = lut((c) => [c[0] + 0.03, c[1] + 0.01, c[2] + 0.02]);
+    const baked = bakeFujiLut(null, null, { ...controls, highlight: { 2: tinting } }, recipe({ highlight: 2 }), 33, true);
+    for (const c of [[0.5, 0.5, 0.5], [0.3, 0.5, 0.6]] as Vec3[]) {
+      const got = tetrahedral(baked, c);
+      // Grey stays grey; a tint added before the look keeps its channels' differences.
+      for (let k = 0; k < 3; k++) expect(got[k]).toBeCloseTo(c[k] + 0.02, 3);
+    }
+  });
+  it('leave out Colour, Colour Chrome and FX Blue', () => {
+    const baked = bakeFujiLut(null, null, controls, recipe({ color: 4, chrome: 'strong', blue: 'strong' }), 9, true);
+    const plain = bakeFujiLut(null, null, controls, FUJI_NEUTRAL, 9, true);
+    for (let i = 0; i < baked.data.length; i++) expect(baked.data[i]).toBeCloseTo(plain.data[i], 5);
+  });  describe('Monochromatic Colour', () => {
+    // WC warms each grey by +0.06 red / -0.06 blue at 9, MG greens it by +0.04 green at 9.
+    const toned = { ...controls, wc: { 9: lut((c) => [c[0] + 0.06, c[1], c[2] - 0.06]) }, mg: { 9: lut((c) => [c[0], c[1] + 0.04, c[2]]) } };
+    const grey: Vec3 = [0.5, 0.5, 0.5];
+    it('tints each grey, WC and MG adding up', () => {
+      const got = tetrahedral(bakeFujiLut(null, null, toned, recipe({ toning: [9, 9] }), 33, true), grey);
+      expect(got[0]).toBeCloseTo(0.56, 3); expect(got[1]).toBeCloseTo(0.54, 3); expect(got[2]).toBeCloseTo(0.44, 3);
+    });
+    it('steps evenly from 0 to the measured setting', () => {
+      const got = tetrahedral(bakeFujiLut(null, null, toned, recipe({ toning: [3, 0] }), 33, true), grey);
+      expect(got[0]).toBeCloseTo(0.52, 3); expect(got[1]).toBeCloseTo(0.5, 3); expect(got[2]).toBeCloseTo(0.48, 3);
+    });
+    it('comes after Highlight and Shadow, tinting the grey they make', () => {
+      const lift = { ...toned, shadow: { 4: lut((c) => [c[0] + 0.1, c[1] + 0.1, c[2] + 0.1]) } };
+      const got = tetrahedral(bakeFujiLut(null, null, lift, recipe({ shadow: 4, toning: [9, 0] }), 33, true), grey);
+      expect(got[0]).toBeCloseTo(0.66, 3); expect(got[2]).toBeCloseTo(0.54, 3);
+    });
+    it('is left out on colour simulations and in old saved recipes', () => {
+      expect(fujiRecipeFor('emulsion-fuji-classic-chrome', recipe({ toning: [5, -3] })).toning).toEqual([0, 0]);
+      expect(fujiRecipeFor('emulsion-fuji-acros', recipe({ toning: [5, -3] })).toning).toEqual([5, -3]);
+      const { toning: _, ...old } = FUJI_NEUTRAL;
+      expect(normalizeFujiRecipe(old)?.toning).toEqual([0, 0]);
+      expect(normalizeFujiRecipe({ ...old, toning: [12, -2.6] })?.toning).toEqual([9, -3]);
+      expect(isNeutralFujiRecipe(recipe({ toning: [0, 1] }))).toBe(false);
+      // One that skipped normalising (a LUT key from before toning) bakes untoned.
+      const baked = tetrahedral(bakeFujiLut(null, null, toned, old as FujiRecipe, 9, true), grey);
+      for (const v of baked) expect(v).toBeCloseTo(0.5, 3);
+      expect(isNeutralFujiRecipe(old as FujiRecipe)).toBe(true);
+    });
+  });
+});
+
 describe('fujiShiftGains', () => {
   it('is the measured gains at measured shifts', () => {
     expect(fujiShiftGains([0, 0])).toEqual([1, 1, 1]);
@@ -166,7 +218,7 @@ describe('fujiShiftGains', () => {
 describe('normalizeFujiRecipe', () => {
   it('snaps to the camera steps and range', () => {
     expect(normalizeFujiRecipe({ highlight: 1.3, shadow: -7, color: 2.6, chrome: 'strong', blue: 'nope', wbShift: [12, -3.4] }))
-      .toEqual({ wb: { mode: 'auto' }, highlight: 1.5, shadow: -2, color: 3, chrome: 'strong', blue: 'off', wbShift: [9, -3], grain: 'off', grainSize: 'small', clarity: 0, sharpness: 0 });
+      .toEqual({ wb: { mode: 'auto' }, highlight: 1.5, shadow: -2, color: 3, chrome: 'strong', blue: 'off', wbShift: [9, -3], grain: 'off', grainSize: 'small', clarity: 0, sharpness: 0, toning: [0, 0] });
     expect(normalizeFujiRecipe({ grain: 'weak', grainSize: 'large', clarity: 7, sharpness: -6 })).toMatchObject({ grain: 'weak', grainSize: 'large', clarity: 5, sharpness: -4 });
     // Recipes saved before Sharpness existed read back with it at 0.
     expect(normalizeFujiRecipe({ color: 2 })!.sharpness).toBe(0);

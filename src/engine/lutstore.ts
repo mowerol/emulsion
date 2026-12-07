@@ -9,7 +9,7 @@ import { invoke } from '../backend/ipc';
 import { type Clut, parse3dl, parseCube, parseHald } from './lut3d';
 import { type FilmData, parseFilm } from './film';
 import { FUJI_LUT_PREFIX, USER_LOOKS_DIR, type FujiLutKey } from '../film/looks';
-import { FUJI_CONTROLS_DIR, FUJI_CONTROL_FILES, FUJI_SIM_CONTROL_FILES, bakeFujiLut, withSimControls, type FujiControls } from '../film/fujirecipe';
+import { FUJI_CONTROLS_DIR, FUJI_CONTROL_FILES, FUJI_SIM_CONTROL_FILES, bakeFujiLut, isFujiMonoSim, withSimControls, type FujiControls } from '../film/fujirecipe';
 
 /** A loaded LUT; `id` keys the GPU texture and the maps downstream, `eightBit` picks its format. */
 export interface LoadedLut extends Clut {
@@ -214,6 +214,8 @@ function loadFujiControls(sim: string | null | undefined): Promise<FujiControls>
       shadow: own.shadow && await steppedFiles(own.shadow, own.dir),
       color: own.color && await steppedFiles(own.color, own.dir),
       chromeStrong: own.chromeStrong ? await controlFile(own.dir + own.chromeStrong) : undefined,
+      wc: own.wc && await steppedFiles(own.wc),
+      mg: own.mg && await steppedFiles(own.mg),
     });
   })();
   fujiControls.set(key, loading);
@@ -224,7 +226,7 @@ function loadFujiControls(sim: string | null | undefined): Promise<FujiControls>
 async function bakeFuji(key: FujiLutKey): Promise<LoadedLut> {
   const [controls, sim] = await Promise.all([loadFujiControls(key.fujiSim), key.sim ? loadLut(key.sim) : null]);
   if (key.sim && !sim) throw new Error(`simulation LUT ${key.sim} did not load`);
-  return { ...bakeFujiLut(sim, key.curve, controls, key.recipe), id: ++ids, eightBit: false };
+  return { ...bakeFujiLut(sim, key.curve, controls, key.recipe, 33, isFujiMonoSim(key.fujiSim)), id: ++ids, eightBit: false };
 }
 
 /** The LUT if it has loaded, else null (and it starts loading; views redraw when it arrives). */

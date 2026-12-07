@@ -16,7 +16,7 @@ export function lookChoices(): LookChoice[] {
     const baseEntry = base?.kind === 'pack' ? PACK[base.pack as PackId]?.looks[base.stock as StockId] : null;
     const baseMonochrome = base?.kind === 'pack' && monochrome.test(`${base.stock} ${baseEntry?.name ?? ''} ${baseEntry?.category ?? ''}`);
     return { key: choiceKey(p.id, stock.id), pack: p.id, stock: stock.id, name,
-      bw: stock.bw || monochrome.test(`${name} ${p.looks[stock.id]?.category ?? ''}`) || !!baseMonochrome || settings?.colorBalance?.saturation_global === -1,
+      bw: stock.bw || monochrome.test(`${name} ${p.looks[stock.id]?.category ?? ''}`) || !!baseMonochrome || settings?.colorBalance?.saturation_global === -1 || settings?.colorBalance?.chroma_global === -1,
       custom: p.id === 'custom' };
   }));
 }

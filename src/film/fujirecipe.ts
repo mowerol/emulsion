@@ -5,7 +5,9 @@
 // the camera's own JPEGs at a few settings; values in between scale linearly between the measured
 // ones (and from 0, which is no change), as the camera's own steps do. The controls act on the
 // simulation's displayed colour, so they are baked, together with the simulation's LUT and curve,
-// into one LUT that runs at the look's LUT stage.
+// into one LUT that runs at the look's LUT stage. On the black and white simulations (Acros,
+// Monochrome) only Highlight and Shadow act, through their effect on grey (`monoPlan`), measured
+// on each family's own JPEGs.
 
 import type { Clut } from '../engine/lut3d';
 import { tetrahedral } from '../engine/lut3d';
@@ -47,9 +49,14 @@ export interface FujiRecipe {
   clarity: number;
   /** Sharpness, −4 to +4; set on the photo's own Sharpening slider when the recipe is applied. */
   sharpness: number;
+  /**
+   * Monochromatic Colour on Acros and Monochrome: warm–cool (WC, + warm) and magenta–green (MG,
+   * + green), −9 to +9 each. Ignored on colour simulations.
+   */
+  toning: [number, number];
 }
 
-export const FUJI_NEUTRAL: FujiRecipe = { wb: { mode: 'auto' }, highlight: 0, shadow: 0, color: 0, chrome: 'off', blue: 'off', wbShift: [0, 0], grain: 'off', grainSize: 'small', clarity: 0, sharpness: 0 };
+export const FUJI_NEUTRAL: FujiRecipe = { wb: { mode: 'auto' }, highlight: 0, shadow: 0, color: 0, chrome: 'off', blue: 'off', wbShift: [0, 0], grain: 'off', grainSize: 'small', clarity: 0, sharpness: 0, toning: [0, 0] };
 
 export const FUJI_RANGE = {
   highlight: { min: -2, max: 4, step: 0.5 },
@@ -58,6 +65,7 @@ export const FUJI_RANGE = {
   wbShift: { min: -9, max: 9, step: 1 },
   clarity: { min: -5, max: 5, step: 1 },
   sharpness: { min: -4, max: 4, step: 1 },
+  toning: { min: -9, max: 9, step: 1 },
 } as const;
 
 const snap = (v: unknown, { min, max, step }: { min: number; max: number; step: number }) =>
@@ -69,6 +77,7 @@ export function normalizeFujiRecipe(input: unknown): FujiRecipe | null {
   if (!input || typeof input !== 'object') return null;
   const o = input as Record<string, unknown>;
   const shift = Array.isArray(o.wbShift) ? o.wbShift : [0, 0];
+  const toning = Array.isArray(o.toning) ? o.toning : [0, 0];
   const w = (o.wb && typeof o.wb === 'object' ? o.wb : {}) as Record<string, unknown>;
   const wb: FujiWb = w.mode === 'daylight' ? { mode: 'daylight' }
     : w.mode === 'kelvin' && typeof w.kelvin === 'number' && Number.isFinite(w.kelvin) ? { mode: 'kelvin', kelvin: snap(w.kelvin, FUJI_KELVIN) }
@@ -85,6 +94,7 @@ export function normalizeFujiRecipe(input: unknown): FujiRecipe | null {
     grainSize: o.grainSize === 'large' ? 'large' : 'small',
     clarity: snap(o.clarity, FUJI_RANGE.clarity),
     sharpness: snap(o.sharpness, FUJI_RANGE.sharpness),
+    toning: [snap(toning[0], FUJI_RANGE.toning), snap(toning[1], FUJI_RANGE.toning)],
   };
 }
 
@@ -94,8 +104,26 @@ export function recipeLookSettings(sim: string, base: ProfileSettings, recipe: F
   return { ...structuredClone(base), lut: { kind: 'fuji', sim, simLut, recipe: structuredClone(recipe), amount: 1 } };
 }
 
+/**
+ * Whether a recipe's simulation (a look id) is one of the black and white ones: Acros or
+ * Monochrome, plain or with a filter. Sepia is left out: the recipe controls are unmeasured on a
+ * toned print.
+ */
+export const isFujiMonoSim = (sim: string | null | undefined) => !!sim && /^emulsion-fuji-(acros|monochrome)(-(ye|r|g))?$/.test(sim);
+
+/**
+ * A recipe as it acts on a black and white simulation. The camera has no Colour control in its
+ * black and white modes, and Colour Chrome Effect and FX Blue at Strong leave its Acros and
+ * Monochrome JPEGs unchanged (measured), so they are left out.
+ */
+export const monoFujiRecipe = (r: FujiRecipe): FujiRecipe => ({ ...r, color: 0, chrome: 'off', blue: 'off' });
+/** A recipe as it acts on a colour simulation: Monochromatic Colour belongs to the black and white ones. */
+export const colourFujiRecipe = (r: FujiRecipe): FujiRecipe => ({ ...r, toning: [0, 0] });
+/** A recipe as it acts on simulation `sim` (`monoFujiRecipe`, `colourFujiRecipe`). */
+export const fujiRecipeFor = (sim: string | null | undefined, r: FujiRecipe): FujiRecipe => (isFujiMonoSim(sim) ? monoFujiRecipe(r) : colourFujiRecipe(r));
+
 export const isNeutralFujiRecipe = (r: FujiRecipe) =>
-  r.wb.mode === 'auto' && r.highlight === 0 && r.shadow === 0 && r.color === 0 && r.chrome === 'off' && r.blue === 'off' && r.wbShift[0] === 0 && r.wbShift[1] === 0 && r.grain === 'off' && r.clarity === 0 && r.sharpness === 0;
+  r.wb.mode === 'auto' && r.highlight === 0 && r.shadow === 0 && r.color === 0 && r.chrome === 'off' && r.blue === 'off' && r.wbShift[0] === 0 && r.wbShift[1] === 0 && r.grain === 'off' && r.clarity === 0 && r.sharpness === 0 && !r.toning?.[0] && !r.toning?.[1];
 
 /**
  * The measured transforms, each keyed by the setting it was measured at (never 0). The
@@ -111,6 +139,9 @@ export interface FujiControls {
   blueWeak: Clut;
   blueStrong: Clut;
   blueStrongAtColor4: Clut;
+  /** Monochromatic Colour WC and MG, by setting; only the black and white simulations have them. */
+  wc?: Record<number, Clut>;
+  mg?: Record<number, Clut>;
 }
 
 /** The bundled control files (public/looks/fuji-controls/), by where they go in FujiControls. */
@@ -135,12 +166,15 @@ export interface FujiSimControlFiles {
   shadow?: Record<number, string>;
   color?: Record<number, string>;
   chromeStrong?: string;
+  /** Monochromatic Colour; paths under FUJI_CONTROLS_DIR itself, as Acros and Monochrome share them. */
+  wc?: Record<number, string>;
+  mg?: Record<number, string>;
 }
 /**
  * By simulation look id (a recipe's `sim`). Only where a simulation's own measurement beat the
  * shared map on photos it was not measured on: Classic Negative's Highlight and Shadow (its tone
  * curve takes them differently: its positive Shadow darkens about 60% as much as Classic Chrome's),
- * Astia's Colour Chrome.
+ * Astia's Colour Chrome, and Acros's and Monochrome's Highlight and Shadow.
  */
 export const FUJI_SIM_CONTROL_FILES: Record<string, FujiSimControlFiles> = {
   'emulsion-fuji-classic-negative': {
@@ -149,6 +183,16 @@ export const FUJI_SIM_CONTROL_FILES: Record<string, FujiSimControlFiles> = {
     shadow: { [-2]: 'shadow-m2.cube', 2: 'shadow-p2.cube', 4: 'shadow-p4.cube' },
   },
   'emulsion-film-astia': { dir: 'astia/', chromeStrong: 'chrome-strong.cube' },
+  // Acros and Monochrome: Highlight and Shadow measured on each family's grey (their tone curves
+  // differ: one family's maps on the other are up to ~2 L* off); a filter takes its family's maps.
+  // Monochromatic Colour tints both families the same (within 2/255), so they share its maps.
+  ...Object.fromEntries(['acros', 'monochrome'].flatMap((family) => ['', '-ye', '-r', '-g'].map((filter) => [`emulsion-fuji-${family}${filter}`, {
+    dir: `${family}/`,
+    highlight: { [-2]: 'highlight-m2.cube', 4: 'highlight-p4.cube' },
+    shadow: { [-2]: 'shadow-m2.cube', 4: 'shadow-p4.cube' },
+    wc: { [-9]: 'monochromatic/wc-m9.cube', [-5]: 'monochromatic/wc-m5.cube', 5: 'monochromatic/wc-p5.cube', 9: 'monochromatic/wc-p9.cube' },
+    mg: { [-9]: 'monochromatic/mg-m9.cube', [-5]: 'monochromatic/mg-m5.cube', 5: 'monochromatic/mg-p5.cube', 9: 'monochromatic/mg-p9.cube' },
+  }]))),
 };
 
 /**
@@ -156,7 +200,7 @@ export const FUJI_SIM_CONTROL_FILES: Record<string, FujiSimControlFiles> = {
  * the shared ones on their side of 0 (so its steps never mix two simulations' measurements); the
  * other side keeps the shared maps.
  */
-export function withSimControls(shared: FujiControls, own: Partial<Pick<FujiControls, SteppedKey | 'chromeStrong'>>): FujiControls {
+export function withSimControls(shared: FujiControls, own: Partial<Pick<FujiControls, SteppedKey | 'chromeStrong' | 'wc' | 'mg'>>): FujiControls {
   const merge = (a: Record<number, Clut>, b: Record<number, Clut> | undefined) => {
     if (!b || !Object.keys(b).length) return a;
     const sides = new Set(Object.keys(b).map((k) => Math.sign(Number(k))));
@@ -168,6 +212,8 @@ export function withSimControls(shared: FujiControls, own: Partial<Pick<FujiCont
     shadow: merge(shared.shadow, own.shadow),
     color: merge(shared.color, own.color),
     chromeStrong: own.chromeStrong ?? shared.chromeStrong,
+    wc: own.wc ?? shared.wc,
+    mg: own.mg ?? shared.mg,
   };
 }
 
@@ -239,12 +285,38 @@ export function fujiTransform(controls: FujiControls, recipe: FujiRecipe, rgb: V
 }
 
 /**
+ * A recipe's controls on a black and white simulation's grey print, measured on Acros's or
+ * Monochrome's own JPEGs (`FUJI_SIM_CONTROL_FILES`): Highlight and Shadow along the grey axis, then
+ * Monochromatic Colour's tint of each grey, WC and MG added (each measured alone; together they add
+ * up in the camera too). One curve on each channel: a toning the photo adds before the look keeps
+ * its tint.
+ */
+function monoPlan(controls: FujiControls, recipe: FujiRecipe): (rgb: Vec3) => Vec3 {
+  const transform = fujiPlan(controls, monoFujiRecipe(recipe));
+  // A recipe from before Monochromatic Colour existed has none.
+  const [wc, mg] = recipe.toning ?? [0, 0];
+  const N = 1024;
+  const tables = [0, 1, 2].map(() => new Float32Array(N));
+  for (let i = 0; i < N; i++) {
+    const v = i / (N - 1), c = transform([v, v, v]), g = (c[0] + c[1] + c[2]) / 3;
+    const grey: Vec3 = [g, g, g];
+    const warm = controls.wc && steppedControl(controls.wc, wc, grey), green = controls.mg && steppedControl(controls.mg, mg, grey);
+    for (let k = 0; k < 3; k++) tables[k][i] = clamp01(g + (warm ? warm[k] - g : 0) + (green ? green[k] - g : 0));
+  }
+  const read = (t: Float32Array, v: number) => {
+    const x = clamp01(v) * (N - 1), i = Math.min(Math.floor(x), N - 2), f = x - i;
+    return t[i] * (1 - f) + t[i + 1] * f;
+  };
+  return (rgb) => [read(tables[0], rgb[0]), read(tables[1], rgb[1]), read(tables[2], rgb[2])];
+}
+
+/**
  * The simulation's LUT and the recipe's controls as one LUT for the look's LUT stage. The
  * controls act on displayed colour, after the simulation's curve, but the LUT stage runs before
  * that curve: so each entry is the simulation's colour, through its curve, through the controls,
- * and back through the inverse of the curve.
+ * and back through the inverse of the curve. `mono` is a black and white simulation (`monoPlan`).
  */
-export function bakeFujiLut(base: Clut | null, curve: ToneCurve | null, controls: FujiControls, recipe: FujiRecipe, size = 33): Clut {
+export function bakeFujiLut(base: Clut | null, curve: ToneCurve | null, controls: FujiControls, recipe: FujiRecipe, size = 33, mono = false): Clut {
   const tables = (['rgb', 'r', 'g', 'b'] as const).map((k) => sampleCurve(curve?.[k] ?? [[0, 0], [1, 1]]));
   const read = (t: Float32Array, v: number) => {
     const x = clamp01(v) * (t.length - 1), i = Math.min(Math.floor(x), t.length - 2), f = x - i;
@@ -264,7 +336,7 @@ export function bakeFujiLut(base: Clut | null, curve: ToneCurve | null, controls
     const span = f[hi] - f[lo];
     return (lo + (span > 0 ? (y - f[lo]) / span : 0)) / (N - 1);
   };
-  const transform = fujiPlan(controls, recipe);
+  const transform = mono ? monoPlan(controls, recipe) : fujiPlan(controls, recipe);
   const data = new Float32Array(size ** 3 * 3);
   for (let b = 0; b < size; b++) for (let g = 0; g < size; g++) for (let r = 0; r < size; r++) {
     const input: Vec3 = [r / (size - 1), g / (size - 1), b / (size - 1)];

@@ -3,8 +3,8 @@
 // simulation, the right panel holds the camera's own controls in its own units, and the preview,
 // test photos, undo and saving are the Look Creator's. The draft is the photo with the recipe look
 // applied (film/fujilooks.ts), so every change is an ordinary edit of the draft.
-import type { CSSProperties } from 'react';
-import { FUJI_KELVIN, FUJI_LEVELS, FUJI_NEUTRAL, FUJI_RANGE, type FujiLevel, type FujiRecipe } from '../film/fujirecipe';
+import { Fragment, type CSSProperties } from 'react';
+import { FUJI_KELVIN, FUJI_LEVELS, FUJI_NEUTRAL, FUJI_RANGE, fujiRecipeFor, isFujiMonoSim, type FujiLevel, type FujiRecipe } from '../film/fujirecipe';
 import { DEFAULT_FUJI_SIM, fujiLookSettings, fujiOf, fujiSimulations, withFujiLook } from '../film/fujilooks';
 import { defaultRecipe, type Recipe } from '../film/recipe';
 import type { ProfileSettings } from '../film/creative';
@@ -27,7 +27,9 @@ function change(patch: { sim?: StockId; recipe?: Partial<FujiRecipe> }, label: s
   editActive((r) => {
     const base = r ?? defaultRecipe('neutral');
     const now = current(base);
-    const settings = fujiLookSettings(patch.sim ?? now.sim, { ...now.recipe, ...patch.recipe });
+    const sim = patch.sim ?? now.sim, recipe = { ...now.recipe, ...patch.recipe };
+    // Black and white has no Colour, Colour Chrome or FX Blue, colour no Monochromatic Colour (fujirecipe.ts `fujiRecipeFor`).
+    const settings = fujiLookSettings(sim, fujiRecipeFor(sim, recipe));
     const snap = base.lookSnapshot;
     return settings ? withFujiLook(base, snap?.id ?? 'draft', snap?.name ?? 'My recipe', settings, snap?.revision) : base;
   }, label, key ? { key, continuous: true } : undefined);
@@ -42,8 +44,11 @@ export function FujiSimColumn() {
       <div className="look-luts-title"><h2>Film simulation</h2></div>
     </div>
     <div className="fuji-sim-list" role="radiogroup" aria-label="Film simulation">
-      {fujiSimulations().map((s) => <button key={s.id} type="button" role="radio" aria-checked={s.id === sim} className="fuji-sim"
-        onClick={() => s.id !== sim && change({ sim: s.id }, 'Film simulation')}>{s.name}</button>)}
+      {fujiSimulations().map((s, i, all) => <Fragment key={s.id}>
+        {s.bw && !all[i - 1]?.bw && <h3 className="fuji-sim-heading">Black and white</h3>}
+        <button type="button" role="radio" aria-checked={s.id === sim} className="fuji-sim"
+          onClick={() => s.id !== sim && change({ sim: s.id }, 'Film simulation')}>{s.name}</button>
+      </Fragment>)}
     </div>
   </aside>;
 }
@@ -72,16 +77,24 @@ function Levels({ label, value, onChange }: { label: string; value: FujiLevel; o
 /** The right panel: the camera's controls, in its own units and steps. */
 export function FujiControls() {
   const photo = useApp(activePhoto);
-  const { recipe } = current(photo?.recipe ?? null);
+  const { sim, recipe } = current(photo?.recipe ?? null);
+  const mono = isFujiMonoSim(sim);
   const set = (patch: Partial<FujiRecipe>, label: string) => change({ recipe: patch }, label, `fuji-${Object.keys(patch)[0]}`);
   return <div className="fuji-controls">
     <h3>Tone</h3>
     <Stepped label="Highlight" value={recipe.highlight} range={FUJI_RANGE.highlight} digits={recipe.highlight % 1 ? 1 : 0} onChange={(highlight) => set({ highlight }, 'Highlight')} />
     <Stepped label="Shadow" value={recipe.shadow} range={FUJI_RANGE.shadow} digits={recipe.shadow % 1 ? 1 : 0} onChange={(shadow) => set({ shadow }, 'Shadow')} />
-    <h3>Colour</h3>
-    <Stepped label="Colour" value={recipe.color} range={FUJI_RANGE.color} onChange={(color) => set({ color }, 'Colour')} />
-    <Levels label="Colour Chrome" value={recipe.chrome} onChange={(chrome) => set({ chrome }, 'Colour Chrome Effect')} />
-    <Levels label="FX Blue" value={recipe.blue} onChange={(blue) => set({ blue }, 'Colour Chrome FX Blue')} />
+    {mono && <>
+      <h3>Monochromatic Colour</h3>
+      <Stepped label="Cool – Warm" value={recipe.toning[0]} range={FUJI_RANGE.toning} onChange={(w) => set({ toning: [w, recipe.toning[1]] }, 'Monochromatic Colour')} />
+      <Stepped label="Magenta – Green" value={recipe.toning[1]} range={FUJI_RANGE.toning} onChange={(m) => set({ toning: [recipe.toning[0], m] }, 'Monochromatic Colour')} />
+    </>}
+    {!mono && <>
+      <h3>Colour</h3>
+      <Stepped label="Colour" value={recipe.color} range={FUJI_RANGE.color} onChange={(color) => set({ color }, 'Colour')} />
+      <Levels label="Colour Chrome" value={recipe.chrome} onChange={(chrome) => set({ chrome }, 'Colour Chrome Effect')} />
+      <Levels label="FX Blue" value={recipe.blue} onChange={(blue) => set({ blue }, 'Colour Chrome FX Blue')} />
+    </>}
     <h3>Effects</h3>
     <Levels label="Grain" value={recipe.grain} onChange={(grain) => set({ grain }, 'Grain Effect')} />
     {recipe.grain !== 'off' && <div className="fuji-levels fuji-levels-2">

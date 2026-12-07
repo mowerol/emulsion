@@ -87,10 +87,14 @@ describe('fujiWhiteBalanceMatrix', () => {
 });
 
 describe('fujiSimulations', () => {
-  it('lists the colour simulations only', () => {
-    const names = fujiSimulations().map((s) => s.name);
+  it('lists the colour simulations, then Acros and Monochrome, without Sepia', () => {
+    const sims = fujiSimulations();
+    const names = sims.map((s) => s.name);
     expect(names).toContain('Classic Chrome');
     expect(names).toContain('Classic Negative');
-    expect(names.some((n) => /acros|monochrome|sepia/i.test(n))).toBe(false);
+    expect(sims.filter((s) => s.bw).map((s) => s.name)).toEqual(['Acros', 'Acros + Ye', 'Acros + R', 'Acros + G', 'Monochrome', 'Monochrome + Ye', 'Monochrome + R', 'Monochrome + G']);
+    expect(sims.findIndex((s) => s.bw)).toBe(sims.filter((s) => !s.bw).length);
+    expect(names.some((n) => /sepia/i.test(n))).toBe(false);
+    expect(sims.filter((s) => !s.bw).some((s) => /acros|monochrome/i.test(s.name))).toBe(false);
   });
 });

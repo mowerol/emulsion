@@ -348,7 +348,7 @@ Recipes for X-Trans IV cameras (X100V, X-Pro3, X-T4, X-S10, X-E4, X-T30 II) publ
 recipe is, in the Fuji X Weekly folder (`emulsion-fxw-*` in `src/film/emulsion-looks.json`, with each recipe's
 settings). One is renamed where a simulation has the same name: Eterna Bleach Bypass recipe.
 Film and product names in the looks' names (Kodak, Kodachrome, Ektachrome, Ektar, Portra, Gold, Ultramax, Vision3,
-Fujicolor, Superia, Natura, Agfa, CineStill, Ferrania, LomoChrome, GAF and others) are trademarks of their owners, used
+Fujicolor, Superia, Natura, Agfa, CineStill, Ferrania, LomoChrome, GAF, Ilford, Kentmere and others) are trademarks of their owners, used
 as the recipes' authors use them, to describe the look a recipe is after. Emulsion is not affiliated with or endorsed by
 any of them.
 
@@ -386,6 +386,9 @@ any of them.
 - Fujicolor Superia 1600, by Ritchie Roesch: https://fujixweekly.com/2020/06/29/fujifilm-x100v-film-simulation-recipe-fujicolor-superia-1600/
 - Fujicolor Superia 800, by Ritchie Roesch: https://fujixweekly.com/2020/07/27/fujifilm-x100v-film-simulation-recipe-fujicolor-superia-800/
 - GAF 500, by Ritchie Roesch: https://fujixweekly.com/2022/09/01/fujifilm-x-e4-x-trans-iv-film-simulation-recipe-gaf-500/
+- Ilford HP5 Plus 400, by Ritchie Roesch: https://fujixweekly.com/2022/03/23/fujifilm-x-trans-iv-film-simulation-recipe-ilford-hp5-plus-400/
+- Ilford Pan F Plus 50, by Ritchie Roesch, after Anders Lindborg's recipe: https://fujixweekly.com/2022/01/02/fujifilm-x100v-film-simulation-recipe-ilford-pan-f-plus-50/
+- Kentmere Pan 400, by Dan Allen: https://fujixweekly.com/2024/03/15/kentmere-pan-400-fujifilm-x100v-x-trans-iv-v-film-simulation-recipe/
 - Kodachrome 1, by Ritchie Roesch: https://fujixweekly.com/2020/09/14/fujifilm-x100v-film-simulation-recipe-kodachrome-1/
 - Kodachrome 25, by Ritchie Roesch: https://fujixweekly.com/2021/11/30/fujifilm-x-e4-film-simulation-recipe-kodachrome-25/
 - Kodachrome 64, by Ritchie Roesch: https://fujixweekly.com/2020/05/27/my-fujifilm-x100v-kodachrome-64-film-simulation-recipe/
@@ -410,6 +413,7 @@ any of them.
 - Low Key, by Ritchie Roesch: https://fujixweekly.com/2022/06/15/fujifilm-x-trans-iv-film-simulation-recipe-low-key/
 - Magenta Negative, by Ritchie Roesch: https://fujixweekly.com/2023/08/21/magenta-negative-fujifilm-x-e4-x-trans-iv-film-simulation-recipe/
 - McCurry Kodachrome, by Anders Lindborg and John Sevigny: https://fujixweekly.com/2024/01/25/mccurry-kodachrome-a-fujifilm-x-trans-iv-film-simulation-recipe/
+- Monochrome Negative, by Ritchie Roesch: https://fujixweekly.com/2021/08/25/fujifilm-x100v-x-trans-iii-x-trans-iv-film-simulation-recipe-monochrome-negative/
 - Muted Color, by Ritchie Roesch: https://fujixweekly.com/2021/10/18/fujifilm-x-e4-x-trans-iv-film-simulation-recipe-muted-color/
 - Nostalgia Color, by Ritchie Roesch: https://fujixweekly.com/2022/04/04/fujifilm-x-trans-iv-film-simulation-recipe-nostalgia-color/
 - Nostalgic Negative, by Ritchie Roesch: https://fujixweekly.com/2021/02/07/new-nostalgic-negative-film-simulation-x-trans-iv-nostalgic-negative-recipe/

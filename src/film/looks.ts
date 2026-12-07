@@ -4,7 +4,7 @@
 
 import { filmStructureOf, type Push, type Recipe } from './recipe';
 import type { ProfileSettings } from './creative';
-import { fujiSliders, normalizeFujiRecipe, recipeLookSettings, type FujiRecipe } from './fujirecipe';
+import { fujiRecipeFor, fujiSliders, normalizeFujiRecipe, recipeLookSettings, type FujiRecipe } from './fujirecipe';
 import { STOCK, registerStock, type StockId } from './stocks';
 import catalogue from './lut-catalogue.json';
 import { LOCAL_LOOKS } from './local-looks';
@@ -233,7 +233,9 @@ export function fujiLutFile(settings: ProfileSettings, push: Push): string | nul
   const sim = lut.simLut && isPackId(lut.simLut.pack) ? lookFile(lut.simLut.pack, lut.simLut.stock as StockId, push) : null;
   // White balance acts on the photo's light (engine/params.ts), not in the LUT.
   // Only what the LUT is baked from: white balance, grain, clarity and sharpness act elsewhere.
-  const key: FujiLutKey = { sim, fujiSim: lut.sim, curve: settings.curve, recipe: { ...lut.recipe, wb: { mode: 'auto' }, wbShift: [0, 0], grain: 'off', grainSize: 'small', clarity: 0, sharpness: 0 } };
+  // Only the settings that act on this simulation (fujirecipe.ts `fujiRecipeFor`).
+  const recipe = fujiRecipeFor(lut.sim, lut.recipe);
+  const key: FujiLutKey = { sim, fujiSim: lut.sim, curve: settings.curve, recipe: { ...recipe, wb: { mode: 'auto' }, wbShift: [0, 0], grain: 'off', grainSize: 'small', clarity: 0, sharpness: 0 } };
   return FUJI_LUT_PREFIX + JSON.stringify(key);
 }
 

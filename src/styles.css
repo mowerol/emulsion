@@ -2056,6 +2056,7 @@ body:has(.workspace-look) { min-width: 960px; }
 .fuji-sim-list { display: flex; flex-direction: column; gap: 2px; padding: 8px; overflow-y: auto; min-height: 0; }
 .fuji-sim { text-align: left; font-size: 13px; padding: 7px 10px; border-radius: 6px; border: 0; background: transparent; color: var(--text3); cursor: pointer; }
 .fuji-sim:hover { background: var(--hover); color: var(--text); }
+.fuji-sim-heading { margin: 10px 10px 4px; font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
 .fuji-sim[aria-checked='true'] { background: var(--ctl); color: var(--text); font-weight: 600; }
 .fuji-controls { display: flex; flex-direction: column; gap: 10px; padding: 4px 0 12px; }
 .fuji-controls h3 { margin: 8px 0 0; font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }

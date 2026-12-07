@@ -8,6 +8,7 @@ import { cbCommit, colorBalanceRgb } from '../engine/colorbalance';
 import { lookChoices } from '../ui/lookbrowser';
 import { lutSourceOf } from '../library/userlooks';
 import { fujiOf } from './fujilooks';
+import { isFujiMonoSim } from './fujirecipe';
 import { developUniforms, InputMode } from '../engine/params';
 import { filmGrainParams } from '../engine/filmgrain';
 
@@ -67,7 +68,9 @@ describe('Emulsion built-in looks', () => {
     expect(community.every((l) => /\(.+\)$/.test(l.name))).toBe(true);
     expect(weekly.length).toBeGreaterThan(50);
     expect(new Set(BUILTIN_LOOKS.map((l) => l.name.toLowerCase())).size).toBe(BUILTIN_LOOKS.length);
-    expect(recipes.every((l) => !l.bw)).toBe(true);
+    // Black and white recipes are those on Acros or Monochrome.
+    for (const l of recipes) expect(l.bw, l.name).toBe(isFujiMonoSim(fujiOf(l.settings)!.sim));
+    expect(weekly.filter((l) => l.bw).map((l) => l.name)).toEqual(['Monochrome Negative', 'Kentmere Pan 400', 'Ilford HP5 Plus 400', 'Ilford Pan F Plus 50']);
     expect(fuji.filter((l) => l.bw).map((l) => l.id)).toEqual(['acros', 'acros-ye', 'acros-r', 'acros-g', 'monochrome', 'monochrome-ye', 'monochrome-r', 'monochrome-g', 'sepia'].map((s) => `emulsion-fuji-${s}`));
     expect(lookFile('emulsion-looks', 'emulsion-film-neg' as StockId, 0)).toBeNull();
   });
@@ -108,7 +111,8 @@ describe('Emulsion built-in looks', () => {
   it('lists the B&W looks as black and white', () => {
     const bw = lookChoices().filter((c) => c.pack === 'emulsion-looks' && c.bw).map((c) => c.name);
     expect(bw).toEqual(['B&W Dynamic', 'B&W Classic', 'Acros', 'Acros + Ye', 'Acros + R', 'Acros + G',
-      'Monochrome', 'Monochrome + Ye', 'Monochrome + R', 'Monochrome + G', 'Sepia']);
+      'Monochrome', 'Monochrome + Ye', 'Monochrome + R', 'Monochrome + G', 'Sepia',
+      'Monochrome Negative', 'Kentmere Pan 400', 'Ilford HP5 Plus 400', 'Ilford Pan F Plus 50']);
   });
 
   it('turns colour grey in B&W Dynamic and the Fujifilm black and white looks, and warm in Sepia', () => {
@@ -116,7 +120,8 @@ describe('Emulsion built-in looks', () => {
       colorBalanceRgb(rgb, cbCommit(scaledColorBalance(PACK['emulsion-looks'].looks[id as StockId]!.settings!, 1)!));
     const colours = [[0.4, 0.1, 0.05], [0.05, 0.2, 0.5], [0.1, 0.3, 0.08]] as [number, number, number][];
     const grey = BUILTIN_LOOKS.filter((l) => l.bw && l.settings.colorBalance && l.id !== 'emulsion-fuji-sepia').map((l) => l.id);
-    expect(grey).toHaveLength(9);
+    // B&W Dynamic, the eight Acros and Monochrome looks, and the black and white recipes built on them.
+    expect(grey).toHaveLength(13);
     for (const id of grey) for (const rgb of colours) {
       const [r, g, b] = grade(id, rgb);
       expect(Math.max(r, g, b) - Math.min(r, g, b), id).toBeLessThan(1e-3 * Math.max(r, 1e-3));
