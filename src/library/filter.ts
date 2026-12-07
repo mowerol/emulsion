@@ -19,6 +19,10 @@ export const FLAG_FILTERS: { value: FlagFilter; label: string }[] = [
   { value: 'reject', label: 'Rejected' },
 ];
 
+/** A colour tag to show, or `none` for photos without one (as Lightroom's No Label). */
+export type LabelFilter = Label | 'none';
+export const LABEL_FILTERS: LabelFilter[] = [...LABELS.map((l) => l.id), 'none'];
+
 export type EditFilter = 'all' | 'edited' | 'unedited';
 
 export const EDIT_FILTERS: { value: EditFilter; label: string }[] = [
@@ -55,8 +59,8 @@ export interface Filter {
   ratingComparison: RatingComparison;
   /** Show photos with any of these flag states; empty shows any. */
   flags: FlagFilter[];
-  /** Show photos with any of these tags; empty shows any. */
-  labels: Label[];
+  /** Show photos with any of these tags (`none`: no tag); empty shows any. */
+  labels: LabelFilter[];
   /** Show photos with this keyword or one under it (a path); empty shows any. */
   keyword: string;
   /** Show photos taken with this camera (its name, `library/cameras.ts`); empty shows any. */
@@ -85,7 +89,7 @@ export function passes(p: Filterable, f: Filter): boolean {
   if (f.edit !== 'all' && (f.edit === 'edited') !== !!p.recipe) return false;
   if (!matchesRating(p.rating, f.ratingComparison, f.rating)) return false;
   if (f.flags.length && !f.flags.includes(p.flag ?? 'none')) return false;
-  if (f.labels.length && !(p.label && f.labels.includes(p.label))) return false;
+  if (f.labels.length && !f.labels.includes(p.label ?? 'none')) return false;
   if (f.keyword && !hasKeywordPath(p.meta, f.keyword)) return false;
   if (f.camera && photoCamera(p)?.key !== camera(f.camera).key) return false;
   if (f.lens) { const lens = photoLens(p); if (!lens || !sameLens(lens, f.lens)) return false; }
@@ -137,7 +141,7 @@ export function normalizeFilter(v: unknown): Filter {
   const value = 'rating' in o ? o.rating : o.minRating;
   const rating = typeof value === 'number' && Number.isFinite(value) ? Math.round(Math.min(5, Math.max(0, value))) : 0;
   const ratingComparison = RATING_COMPARISONS.find(c => c.value === o.ratingComparison)?.value ?? '>=';
-  const labels = Array.isArray(o.labels) ? LABELS.filter((l) => (o.labels as unknown[]).includes(l.id)).map((l) => l.id) : [];
+  const labels = Array.isArray(o.labels) ? LABEL_FILTERS.filter((l) => (o.labels as unknown[]).includes(l)) : [];
   // A filter saved before flags replaced hearts: hearted only is picked only.
   const flags = Array.isArray(o.flags) ? FLAG_FILTERS.filter((x) => (o.flags as unknown[]).includes(x.value)).map((x) => x.value)
     : (o as { heart?: unknown }).heart === true ? ['pick' as const] : [];

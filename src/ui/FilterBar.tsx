@@ -17,7 +17,7 @@ function countMatching(photos: Photo[], filter: Filter) {
 }
 
 /** What the Library grid and the filmstrip show: edited or not, a star comparison, flags (any of picked,
- *  unflagged, rejected, as Lightroom's three flag toggles), colour tags, a keyword and a camera.
+ *  unflagged, rejected, as Lightroom's three flag toggles), colour tags (any of them or none), a keyword and a camera.
  *  Without `summary` the match count and Clear are left to the caller (the Images pane puts them in its heading).
  *  A keyword or camera filter shows as a chip that clears it; they are chosen in the Library's metadata row
  *  (`MetadataFilters.tsx`), which takes their place there (`metadata` false). */
@@ -87,6 +87,21 @@ export const FilterBar = memo(function FilterBar({ summary = true, showCount = t
             </button>
           );
         })}
+        {(() => {
+          const chosen = filter.labels.includes('none');
+          return (
+            <button
+              type="button"
+              className={`mark-btn swatch-btn none${chosen ? ' on' : ''}`}
+              aria-pressed={chosen}
+              aria-label="No tag"
+              title={chosen ? 'Stop showing photos without a tag' : 'Show photos without a tag'}
+              onClick={() => setFilter({ labels: chosen ? filter.labels.filter((x) => x !== 'none') : [...filter.labels, 'none'] })}
+            >
+              <span />
+            </button>
+          );
+        })()}
       </span>
       {metadata && <MetadataChips />}
       {children}
