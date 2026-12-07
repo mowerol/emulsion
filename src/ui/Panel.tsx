@@ -348,7 +348,7 @@ function ConfirmButton({ label, confirm, onConfirm, disabled, menu = false }: { 
 const TAB_ICONS: Record<string, LucideIcon> = { develop: SlidersHorizontal, colour: Blend, refine: Sparkle, masks: SquareDashedMousePointer, presets: SwatchBook, metadata: Tags };
 
 /** Settings that are not edits of their own (they travel with the look). */
-const NOT_EDITS = new Set(['v', 'pack', 'stock', 'lookSnapshot', 'lookBlend', 'scannerFromLook', 'filmVersion']);
+const NOT_EDITS = new Set(['v', 'pack', 'stock', 'lookSnapshot', 'lookBlend', 'scannerFromLook', 'filmVersion', 'scanSharpening']);
 /** How many of the photo's settings differ from an untouched photo. */
 export function editCount(recipe: Recipe | null): number {
   if (!recipe) return 0;

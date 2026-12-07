@@ -104,7 +104,8 @@ function own(s: ReachSetup) {
   }
   if (s.color) o.color = (s.colorCount ?? 1) * (16 + 4);
   if (s.usmSigma) o.usm = (usmKernel(s.usmSigma).length - 1) / 2 + (gaussian1d(2).length - 1) / 2 + 1;
-  // Scanner sharpness: a half-size copy blurred by one 9-tap pass each way, read bilinearly.
+  // Scanner sharpness: a half-size copy blurred by one 9-tap pass each way, read bilinearly. Spectral
+  // Film's scanner sharpening (scanusm.ts, radius 2 at most) takes its place and fits inside it.
   if (s.scannerSharpen) o.scanner = 2 * 5 + 2;
   if (s.clarity) o.clarity = (s.clarityCount ?? 1) * (4 * (2 ** 4 - 1) + 4);
   if (s.texture) o.texture = (s.textureCount ?? 1) * 2 * (1 + 2 + 4 + 8 + 16 + 32);

@@ -2,6 +2,8 @@
 import { describe, expect, it } from 'vitest';
 import { SLIDERS, defaultRecipe, normalizeRecipe, recipeKey, resetAdjustments, resetSection, sectionChanged, withSettingsFrom, withStock } from './recipe';
 import { filmStructureOf, withGlowFilter, withSlider } from './recipe';
+import { withLook } from './looks';
+import { COPY_GROUPS } from './copysettings';
 
 it('preserves saved HDR processing and adopts adaptive processing only when an old control is clear', () => {
   const legacy = normalizeRecipe({ shadows: 70, highlights: -80, whites: 25, blacks: -10 })!;
@@ -291,5 +293,21 @@ describe('Film structure (Film softness and Film edges together)', () => {
     const reset = resetSection(apart, 'optics');
     expect(filmStructureOf(reset)).toEqual({ edges: 0, softness: 0 });
     expect(sectionChanged(reset, 'optics')).toBe(false);
+  });
+});
+
+describe('Spectral Film scanner sharpening', () => {
+  it('turns on with a film stock, as darktable has it, and is off in edits saved before it', () => {
+    const film = withLook(defaultRecipe(), 'film', 'gold200');
+    expect(film.scanSharpening).toBe(true);
+    expect(normalizeRecipe({ ...defaultRecipe(), pack: 'film', stock: 'gold200', filmVersion: 2 })!.scanSharpening).toBeUndefined();
+    expect(defaultRecipe().scanSharpening).toBeUndefined();
+  });
+
+  it('is saved, survives a reset of the adjustments and travels with the look', () => {
+    const off = { ...withLook(defaultRecipe(), 'film', 'gold200'), scanSharpening: false };
+    expect(normalizeRecipe(JSON.parse(recipeKey(off)))!.scanSharpening).toBe(false);
+    expect(resetAdjustments(off).scanSharpening).toBe(false);
+    expect(COPY_GROUPS.Look).toContain('scanSharpening');
   });
 });

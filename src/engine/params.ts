@@ -133,6 +133,8 @@ export function developUniforms(recipe: Recipe | null, ctx: RenderContext): Unif
     uLutOn: 0,
     uLutColor: 0,
     uFilmOn: 0,
+    // Spectral Film's scanner sharpening: the engine turns it on once its map is made (prepareScan).
+    uScanUsmOn: 0,
     // Film structure's change, added before the film or profile (engine prepareStructure sets it).
     uFilmStructure: 0,
     uToneOn: 0,
@@ -236,7 +238,9 @@ export function developUniforms(recipe: Recipe | null, ctx: RenderContext): Unif
     uWbMat: wbMat,
     uVigScale: Math.pow(2, -vignetteStrength(recipe.vignette)),
     uVigInner: (1 - VIGNETTE_FEATHER / 100) / Math.SQRT2,
-    uSharp: sc.sharpness,
+    // Spectral Film's scanner sharpening takes the legacy scanner sharpness's texture unit
+    // (stages/film.glsl), and is the scanner's sharpening on a stock, so the finish's is off then.
+    uSharp: lut?.film && recipe.scanSharpening ? 0 : sc.sharpness,
     uHal: recipe.halation / 100,
     uHalModel: recipe.halationVersion ?? 1,
     uGlowModel: recipe.glowVersion ?? 1,

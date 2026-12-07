@@ -25,7 +25,7 @@ In order, the same in native spektrafilm, darktable and Emulsion:
 4. **Grain.**
 5. **Printing.** The negative is exposed onto print paper through the enlarger's light, and the
    paper is developed. A slide is not printed.
-6. **Scanning.** The print, or the slide, is scanned to RGB. A lab scanner also sharpens.
+6. **Scanning.** The print, or the slide, is scanned to RGB. A lab scanner also sharpens (Emulsion's Scanner sharpening checkbox, on when you choose a stock).
 
 Sizes on the film (scatter, coupler spread, grain) are in micrometres, so each image pixel's size
 on the film comes from the frame's size (its long edge) and the image's long edge.
@@ -92,7 +92,7 @@ defaults at `c247126`. Emulsion's are what a new edit with a Spectral Film stock
 | Diffusion filter | off | off | the Glow slider (Black Pro-Mist), off by default | |
 | Highlight boost | 0 | 0 | none | Off upstream too |
 | Glare (viewing light on the print) | on, 3% | off | off | darktable's: a property of the viewing room, and it lifts every black point |
-| Scanner sharpening | on, 0.7 px, 0.7 | on, 0.7 px, 0.7 | left out | Emulsion sharpens afterwards (Capture sharpening, Sharpening); darktable's tooltip: "leave at 0 if you prefer to sharpen downstream". Its radius is in image pixels, so it would look different at Fit and at 100% |
+| Scanner sharpening | on, 0.7 px, 0.7 | on, 0.7 px, 0.7 | on, 0.7 px, 0.7 (the Scanner sharpening checkbox under the look; off in edits saved before it) | darktable's radius and strength sliders are one on/off checkbox. As in darktable, the radius is in the photo's pixels, so it shows at 100% and in exports and hardly at Fit |
 | Slide scan black and white levels | off | off | on for slides (film version 2) | Slides scanned with darktable's automatic levels |
 | Spectral upsampling adaptation | window on, surface off | bandwidth on, surface off | as darktable | |
 | Gamut compression | on | on | as darktable, in the tables | |

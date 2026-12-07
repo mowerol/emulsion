@@ -119,7 +119,7 @@ function LookGroups({ photo, groups, view, selected, favourites, onPick, onDelet
   return <div ref={root} className="look-browser-groups">{shown.map(({ id, title, entries }) => <details open key={id} className="look-browser-group"><summary>{title} <span>({entries.length})</span>{id.startsWith('custom:') && <FolderDelete folder={id.slice(7)} />}</summary><div className={`look-entries ${view}`}>{entries.map(item=><LookRow key={item.key} item={item} photo={photo} selected={selected===item.key} favourite={favourites.includes(item.key)} thumb={grid ? tileRef(`${id}|${item.key}`) : null} placeholder={placeholder} onPick={()=>onPick(item)} onDelete={()=>onDelete(item)} onDuplicate={onDuplicate(item)}/>)}</div></details>)}</div>;
 }
 
-export function LookChooser({ photo, recipe, onPick, onAmount, onEdit, editLabel = 'Edit…', onRemove, onDelete, duplicateFor, hideAmount = false }: {
+export function LookChooser({ photo, recipe, onPick, onAmount, onEdit, editLabel = 'Edit…', onRemove, onDelete, duplicateFor, hideAmount = false, onScanSharpening }: {
   photo: Photo | null; recipe: Recipe; onPick: (pack: PackId, id: StockId) => void; onAmount: (amount: number) => void;
   /** Open the applied look in the editor that suits it; absent where a look can't be edited. */
   onEdit?: () => void;
@@ -127,6 +127,8 @@ export function LookChooser({ photo, recipe, onPick, onAmount, onEdit, editLabel
   editLabel?: string;
   /** How a look is duplicated (into the editor that suits it), or undefined where it can't be. */
   duplicateFor: (pack: PackId, stock: StockId) => (() => void) | undefined; onRemove: () => void; onDelete: (id: StockId) => Promise<void>; hideAmount?: boolean;
+  /** Turn a Spectral Film stock's scanner sharpening on or off; absent hides the checkbox. */
+  onScanSharpening?: (on: boolean) => void;
 }) {
   const looksVersion = useUserLooksVersion();
   const preferences = useLookBrowser();
@@ -228,7 +230,10 @@ export function LookChooser({ photo, recipe, onPick, onAmount, onEdit, editLabel
   return <div ref={host} className="look-chooser" onKeyDown={e=>{if(quick){e.stopPropagation();if(e.key==='Escape'){e.preventDefault();close();}}}}>
     <div className="look-selector-line"><button type="button" className="look-selector" aria-label="Choose look" aria-expanded={quick} onClick={e=>{trigger.current=e.currentTarget;setQuick(!quick);setQuery('');}}><Swatch name={name} bw={active?.bw}/><strong>{name}</strong><span aria-hidden="true">{quick?'⌃':'⌄'}</span></button><button type="button" className="look-browse-button" aria-label="Browse all looks" title="Browse all looks" onClick={e=>openBrowser(e.currentTarget)}><GridIcon/></button></div>
     {!hideAmount && amount}
-    {recipe.lookEnabled && <div className="look-inline-actions">{onEdit && <button onClick={onEdit}>{editLabel}</button>}<button onClick={onRemove}>Remove</button></div>}
+    {recipe.lookEnabled && <div className="look-inline-actions">
+      {/* Spectral Film: the scanner's own sharpening, darktable spektrafilm's unsharp mask (engine/scanusm.ts). */}
+      {onScanSharpening && recipe.pack === 'film' && <label className="look-scan-sharpening" data-tip="The film scanner's own sharpening, from spektrafilm."><input type="checkbox" checked={!!recipe.scanSharpening} onChange={e => onScanSharpening(e.target.checked)}/>Scanner sharpening</label>}
+      {onEdit && <button onClick={onEdit}>{editLabel}</button>}<button onClick={onRemove}>Remove</button></div>}
     {quick && <div className="look-quick-menu"><input className="look-search" type="search" aria-label="Search looks" placeholder="Search looks…" value={query} onChange={e=>setQuery(e.target.value)}/><div className="look-quick-results"><h3>{query.trim()?'LOOKS':'FAVOURITES'}</h3>{quickItems.slice(0,20).map(item=><LookPickButton key={item.key} item={item} photo={photo} selected={item.key===key} className="look-quick-item" onPick={()=>pick(item,true)}><Swatch name={item.name} bw={item.bw}/><strong>{item.name}</strong>{item.key===key && <span aria-label="Applied">✓</span>}</LookPickButton>)}{!quickItems.length && <p className="look-empty">{query?'No matching looks.':'Star looks in the browser to keep them here.'}</p>}</div><footer><button onClick={()=>openBrowser()}><GridIcon/>Browse all looks</button></footer></div>}
     {fullBrowser && (portalHost ? createPortal(fullBrowser, portalHost) : fullBrowser)}
   </div>;

@@ -373,8 +373,9 @@ export function withLook(recipe: Recipe, pack: PackId, stock: StockId): Recipe {
   const settings = lookSettings(pack, stock);
   if (!settings) return recipe;
   // A Fuji recipe also sets the photo's Grain, Clarity and Sharpness sliders (film/fujirecipe.ts `fujiSliders`).
-  // A film stock develops with its couplers' spread and its scatter, as darktable's spektrafilm does by default.
-  const sliders = settings.lut?.kind === 'fuji' ? fujiSliders(settings.lut.recipe) : pack === 'film' ? { filmStructure: 100, filmEdges: undefined, filmSoftness: undefined, filmVersion: 2 as const } : {};
+  // A film stock develops with its couplers' spread and its scatter, and is scanned with its scanner's
+  // sharpening, as darktable's spektrafilm does by default.
+  const sliders = settings.lut?.kind === 'fuji' ? fujiSliders(settings.lut.recipe) : pack === 'film' ? { filmStructure: 100, filmEdges: undefined, filmSoftness: undefined, filmVersion: 2 as const, scanSharpening: true } : {};
   return { ...recipe, ...sliders, pack, stock, lookEnabled: true, lookAmount: 100, scannerFromLook: true,
     lookSnapshot: { id: stock, name: lookName(pack, stock), kind: 'look', revision: PACK[pack].looks[stock]?.revision ?? 1, settings: structuredClone(settings) } };
 }

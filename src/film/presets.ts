@@ -3,7 +3,7 @@ import { defaultRecipe, normalizeRecipe, type Recipe } from './recipe';
 import { copyToneVersions } from '../engine/adaptivetone';
 
 export const PRESET_GROUPS = {
-  Treatment: ['filmVersion', 'lookEnabled', 'stock', 'pack', 'lookAmount', 'lookBlend', 'lookSnapshot'],
+  Treatment: ['filmVersion', 'scanSharpening', 'lookEnabled', 'stock', 'pack', 'lookAmount', 'lookBlend', 'lookSnapshot'],
   Exposure: ['exposure'],
   'White balance': ['wb'],
   Tone: ['contrast', 'toneCharacter', 'highlights', 'shadows', 'whites', 'blacks', 'toneVersions'],
