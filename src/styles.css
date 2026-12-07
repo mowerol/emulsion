@@ -415,6 +415,9 @@ body:has(.library-fullscreen) { min-width: 0; }
 .mark-btn.swatch-btn span { display: block; width: 12px; height: 12px; border-radius: 50%; opacity: 0.45; }
 .mark-btn.swatch-btn:hover span { opacity: 0.8; }
 .mark-btn.swatch-btn.on span { opacity: 1; box-shadow: 0 0 0 1.5px var(--panel), 0 0 0 3px var(--fg); }
+/* No tag: an empty ring in the button's colour, solid like the flags beside it. */
+.mark-btn.swatch-btn.none span { box-sizing: border-box; border: 1.5px solid currentColor; opacity: 1; }
+.mark-btn.swatch-btn.none.on span { color: var(--fg); }
 .order-note { font-size: 12px; color: var(--edge); }
 .group { display: flex; flex-direction: column; gap: 10px; padding: 16px 0; border-bottom: 1px solid var(--line); }
 .group h2 { margin: 0; font-size: 12px; font-weight: 600; color: var(--muted); }

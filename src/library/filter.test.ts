@@ -27,6 +27,8 @@ describe('library filter', () => {
     expect(shownIndices(photos, f({ flags: ['pick', 'none'] }), 0)).toEqual([0, 1, 3, 4]);
     expect(shownIndices(photos, f({ flags: ['reject'] }), 2)).toEqual([2]);
     expect(shownIndices(photos, f({ labels: ['red', 'green'] }), 0)).toEqual([0, 3]);
+    expect(shownIndices(photos, f({ labels: ['none'] }), 1)).toEqual([1, 4]);
+    expect(shownIndices(photos, f({ labels: ['red', 'none'] }), 0)).toEqual([0, 1, 4]);
   });
 
   it.each<[RatingComparison, number[]]>([
@@ -90,8 +92,8 @@ describe('library filter', () => {
   });
 
   it('reads a saved filter, dropping anything unexpected', () => {
-    expect(normalizeFilter({ edit: 'edited', minRating: 9, flags: ['reject', 'none', 'maybe'], labels: ['blue', 'orange'] })).toEqual({
-      ...NO_FILTER, edit: 'edited', rating: 5, ratingComparison: '>=', flags: ['none', 'reject'], labels: ['blue'],
+    expect(normalizeFilter({ edit: 'edited', minRating: 9, flags: ['reject', 'none', 'maybe'], labels: ['none', 'blue', 'orange'] })).toEqual({
+      ...NO_FILTER, edit: 'edited', rating: 5, ratingComparison: '>=', flags: ['none', 'reject'], labels: ['blue', 'none'],
     });
     // Saved before flags replaced hearts.
     expect(normalizeFilter({ heart: true })).toEqual({ ...NO_FILTER, flags: ['pick'] });

@@ -23,7 +23,7 @@ function FilterChips({ filter }: { filter: Filter }) {
     filter.edit !== 'all' && EDIT_FILTERS.find(f => f.value === filter.edit)?.label,
     (filter.rating > 0 || filter.ratingComparison !== '>=') && `${RATING_COMPARISONS.find(c => c.value === filter.ratingComparison)!.symbol} ${filter.rating}★`,
     ...filter.flags.map(f => FLAG_FILTERS.find(x => x.value === f)!.label),
-    ...filter.labels.map(l => `● ${LABEL[l].name}`),
+    ...filter.labels.map(l => (l === 'none' ? '○ No tag' : `● ${LABEL[l].name}`)),
     ...metadataChipTexts(filter),
   ].filter(Boolean) as string[];
   if (!chips.length) return null;
