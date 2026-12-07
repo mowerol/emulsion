@@ -9,7 +9,7 @@ use std::{
     cell::RefCell,
     fs::File,
     io::{Read, Seek, SeekFrom},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 /// What the camera recorded, by the names `SIMULATION_LOOKS` (src/film/looks.ts) maps to looks:
@@ -149,8 +149,26 @@ fn find(dir: &[Entry], id: u16) -> Option<&Entry> {
     dir.iter().find(|e| e.id == id)
 }
 
-/// The black and white or sepia mode the camera recorded in the RAW at `path`, if any. Fujifilm
-/// RAFs are read by `lens::fuji_simulation` instead.
+/// The black and white or sepia mode the camera recorded for the RAW at `path`: in the RAW, else
+/// in the JPEG it wrote beside it. The OM-3 records Picture Mode Natural in its ORF while a
+/// Monochrome Profile is set; only its JPEG has the profile (RAW+JPEG pairs, 2026-12-06).
+pub fn read_with_jpeg(path: &Path) -> Option<Mode> {
+    read(path).or_else(|| read(&jpeg_twin(path)?))
+}
+
+/// The JPEG with the same name in the same folder, as the library pairs them (pairs.ts).
+fn jpeg_twin(path: &Path) -> Option<PathBuf> {
+    let (dir, stem) = (path.parent()?, path.file_stem()?);
+    ["JPG", "jpg", "JPEG", "jpeg"].iter().map(|ext| {
+        let mut name = stem.to_os_string();
+        name.push(".");
+        name.push(ext);
+        dir.join(name)
+    }).find(|p| p.is_file())
+}
+
+/// The black and white or sepia mode the camera recorded in the RAW (or camera JPEG) at `path`,
+/// if any. Fujifilm RAFs are read by `lens::fuji_simulation` instead.
 pub fn read(path: &Path) -> Option<Mode> {
     let file = File::open(path).ok()?;
     let src = Source { len: file.metadata().ok()?.len(), file: RefCell::new(file) };
@@ -162,11 +180,13 @@ pub fn read(path: &Path) -> Option<Mode> {
         let (t, first) = Tiff::header(&src, at)?;
         return canon(t, &t.dir(first as u64)?.0);
     }
-    let (t, first) = Tiff::header(&src, 0)?;
+    let (t, first) = if head.starts_with(&[0xff, 0xd8]) { jpeg_exif(&src, 0)? } else {
+        Tiff::header(&src, 0).map(|(t, first)| (t, first as u64))?
+    };
     let mut make = String::new();
     let mut note = None;
     let mut private = None;
-    let mut pending = vec![(t, first as u64)];
+    let mut pending = vec![(t, first)];
     let mut seen = 0;
     while let Some((t, offset)) = pending.pop() {
         seen += 1;
@@ -428,6 +448,12 @@ mod tests {
     /// A little-endian TIFF: IFD0 with Make, then an EXIF IFD whose maker note is `note`
     /// (laid out by `make_note`, which gets the note's absolute offset).
     fn file(make: &str, make_note: impl Fn(u32) -> Vec<u8>) -> tempfile::NamedTempFile {
+        let mut f = tempfile::NamedTempFile::new().unwrap();
+        f.write_all(&tiff(make, make_note)).unwrap();
+        f
+    }
+
+    fn tiff(make: &str, make_note: impl Fn(u32) -> Vec<u8>) -> Vec<u8> {
         let mut b = b"II*\0\x08\0\0\0".to_vec();
         let make_at = 8 + 2 + 2 * 12 + 4;
         let mut make_bytes = make.as_bytes().to_vec();
@@ -451,9 +477,7 @@ mod tests {
         b.extend(note_at.to_le_bytes());
         b.extend(0u32.to_le_bytes());
         b.extend(note);
-        let mut f = tempfile::NamedTempFile::new().unwrap();
-        f.write_all(&b).unwrap();
-        f
+        b
     }
 
     /// A little-endian directory at `at` (absolute) of short values, with any larger values
@@ -503,15 +527,53 @@ mod tests {
         assert_eq!(panasonic_file(&[(0x28, 3, shorts(&[1])), (0x42, 3, shorts(&[10]))]), None);
     }
 
-    fn olympus_file(settings: &[(u16, u16, Vec<u8>)]) -> Option<Mode> {
-        let f = file("OM Digital Solutions", |at| {
+    fn olympus_tiff(settings: &[(u16, u16, Vec<u8>)]) -> Vec<u8> {
+        tiff("OM Digital Solutions", |at| {
             let mut note = b"OM SYSTEM\0\0\0II\x04\0".to_vec();
             // Main directory at 16 with one entry, CameraSettings (IFD) at 16 + 18.
             note.extend(dir(at + 16, at, &[(0x2020, 13, (16u32 + 18).to_le_bytes().to_vec())]));
             note.extend(dir(at + 34, at, settings));
             note
-        });
+        })
+    }
+
+    fn olympus_file(settings: &[(u16, u16, Vec<u8>)]) -> Option<Mode> {
+        let mut f = tempfile::NamedTempFile::new().unwrap();
+        f.write_all(&olympus_tiff(settings)).unwrap();
         read(f.path())
+    }
+
+    /// A camera JPEG: SOI, a JFIF segment, then the EXIF segment holding `tiff`.
+    fn jpeg(tiff: &[u8]) -> Vec<u8> {
+        let mut b = b"\xff\xd8\xff\xe0\0\x10JFIF\0\x01\x01\0\0\x01\0\x01\0\0".to_vec();
+        b.extend(b"\xff\xe1");
+        b.extend((2 + 6 + tiff.len() as u16).to_be_bytes());
+        b.extend(b"Exif\0\0");
+        b.extend(tiff);
+        b.extend(b"\xff\xda\0\x02\xff\xd9");
+        b
+    }
+
+    #[test]
+    fn reads_the_picture_mode_of_the_jpeg_beside_a_raw() {
+        // OM-3 RAW+JPEG with Monochrome Profile 1: the ORF says Natural, the JPEG the profile.
+        let natural = olympus_tiff(&[(0x520, 3, shorts(&[2, 2]))]);
+        let mono = olympus_tiff(&[(0x520, 3, shorts(&[12, 2]))]);
+        let dir = tempfile::tempdir().unwrap();
+        let (raw, twin) = (dir.path().join("P1.v2.ORF"), dir.path().join("P1.v2.JPG"));
+        std::fs::write(&raw, &natural).unwrap();
+        assert_eq!(read_with_jpeg(&raw), None);
+        std::fs::write(&twin, jpeg(&mono)).unwrap();
+        assert_eq!(read(&twin), Some(Mode::Bw));
+        assert_eq!(read(&raw), None);
+        assert_eq!(read_with_jpeg(&raw), Some(Mode::Bw));
+        // The RAW's own mode comes first.
+        std::fs::write(&raw, olympus_tiff(&[(0x520, 3, shorts(&[512, 2]))])).unwrap();
+        assert_eq!(read_with_jpeg(&raw), Some(Mode::Sepia));
+        // A JPEG of another name is not its twin.
+        std::fs::write(&raw, &natural).unwrap();
+        std::fs::rename(&twin, dir.path().join("P1.JPG")).unwrap();
+        assert_eq!(read_with_jpeg(&raw), None);
     }
 
     #[test]
@@ -580,7 +642,7 @@ mod tests {
     #[ignore = "set EMULSION_MODE_SAMPLES to RAW paths separated by :"]
     fn real_picture_modes() {
         for path in std::env::var("EMULSION_MODE_SAMPLES").expect("sample paths").split(':') {
-            println!("{path}: {:?}", read(Path::new(path)));
+            println!("{path}: {:?} (with its JPEG: {:?})", read(Path::new(path)), read_with_jpeg(Path::new(path)));
         }
     }
 }
