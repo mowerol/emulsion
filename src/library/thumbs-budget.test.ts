@@ -33,4 +33,19 @@ describe('thumbnail budget', () => {
     for (const p of ['g', 'h', 'i', 'j', 'k', 'l']) expect(t.url(p, null)).toBeDefined();
     expect(t.stats().originals).toBeGreaterThan(5);
   });
+
+  it('moves a developed thumbnail shown again to the end, once', () => {
+    // A Map's iterator reaches an entry moved to its end again: moving it while iterating looped
+    // for ever and froze the page whenever an edited photo came on screen.
+    const t = new ThumbStore();
+    type Developed = { key: string; url: string; path: string; bytes: number };
+    const developed = (t as unknown as { developed: Map<string, Developed> }).developed;
+    for (const id of ['a', 'b', 'c']) developed.set(id, { key: id, url: `blob:${id}`, path: id === 'c' ? 'a' : id, bytes: 1 });
+    let moves = 0;
+    const set = developed.set.bind(developed);
+    developed.set = (k, v) => { if (++moves > 10) throw new Error('watch keeps moving the same thumbnail'); return set(k, v); };
+    t.watch('a');
+    expect([...developed.keys()]).toEqual(['b', 'a', 'c']);
+    expect(moves).toBe(2);
+  });
 });
