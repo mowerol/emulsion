@@ -56,7 +56,8 @@ uniform vec3 uOutside;
 // Sharpening's input costs one clarity step instead of a develop pass). With detail before
 // Exposure (uTextureLog): 12, Clarity's input, the log lightness after Texture's change; 13, a
 // masked Clarity instance's, after the instances before it, with the mask's value in .g;
-// 14, the colour equalizer's RGB change for a live regional stand-in.
+// 14, the colour equalizer's RGB change for a live regional stand-in; 15, the light the film
+// sees, for Film structure; 16, a film stock's scan, for its scanner sharpening.
 uniform float uTap;
 uniform float uFilmStructure;
 uniform sampler2D uFilmStructureTex;
@@ -181,11 +182,17 @@ void main() {
   x = stageClarityLog(x, ruv);
   // Film structure (film version 2): tap 15 is the light the film sees, from which the engine makes
   // Film softness and Film edges' change to it (engine/filmdevgpu.ts); uFilmStructure scales it.
-  if (uTap > 14.5) { outColor = vec4(x, 1.0); return; }
+  if (uTap > 14.5 && uTap < 15.5) { outColor = vec4(x, 1.0); return; }
   if (uFilmStructure > 0.0) x = max(x + uFilmStructure * texture(uFilmStructureTex, ruv).rgb, vec3(0.0));
+  // Tap 16 is a film stock's scan, linear, before its scanner sharpening: that filter's input.
+  if (uTap > 15.5) {
+    vec3 scan = stageFilm(x);
+    outColor = vec4(srgbEotf1(scan.r), srgbEotf1(scan.g), srgbEotf1(scan.b), 1.0);
+    return;
+  }
   // The neutral curve renders the print, then the optional look applies to it; a film stock
   // renders the print itself from scene light instead (stages/film.glsl).
-  vec3 e = uFilmOn > 0.5 ? stageFilmPrint(x) : stageToneProfile(x);
+  vec3 e = uFilmOn > 0.5 ? stageFilmPrint(x, ruv) : stageToneProfile(x);
   if (uLutOn > 0.5) e = stageLookPrint(e);
   if (uTap > 0.5 && uTap < 1.5) {
     outColor = vec4(clarityLightness(e), 0.0, 0.0, 1.0);

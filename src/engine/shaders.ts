@@ -43,6 +43,7 @@ import detaillog from './shaders/stages/detaillog.glsl?raw';
 import texture from './shaders/stages/texture.glsl?raw';
 import usmStage from './shaders/stages/usm.glsl?raw';
 import usm from './shaders/usm.frag.glsl?raw';
+import scanusm from './shaders/scanusm.frag.glsl?raw';
 import colorequal from './shaders/stages/colorequal.glsl?raw';
 import greymix from './shaders/stages/greymix.glsl?raw';
 import lut from './shaders/stages/lut.glsl?raw';
@@ -112,6 +113,7 @@ export const SHADERS = {
   eq,
   cs,
   usm,
+  scanusm,
   ce: assemble(ce, SHADER_FILES),
   maskrefine: assemble(maskrefine, SHADER_FILES),
   brushVert,

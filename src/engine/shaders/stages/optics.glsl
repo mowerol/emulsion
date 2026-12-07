@@ -8,7 +8,12 @@
 // for edits saved with it (blurred highlights from extract.frag.glsl and
 // blur.frag.glsl, added after the tone curve).
 
-uniform sampler2D uBlurTex;  // half-resolution blurred source
+// Half-resolution blurred source (legacy scanner sharpness); on a Spectral Film stock with its
+// scanner sharpening on, that sharpening's change instead (stages/film.glsl).
+#ifndef BLUR_TEX_DECLARED
+#define BLUR_TEX_DECLARED
+uniform sampler2D uBlurTex;
+#endif
 uniform sampler2D uHalTex;   // new: .rgb halation field; original: .a blurred halation energy
 uniform sampler2D uGlowTex;  // new: .rgb diffusion field; original: .rgb blurred highlights
 uniform float uStore;        // scale used when storing into 8-bit targets

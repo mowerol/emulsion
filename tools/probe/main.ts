@@ -81,6 +81,7 @@ import { loadLut, setLooksBase } from '../../src/engine/lutstore';
 import { tetrahedral, textureData, type Clut } from '../../src/engine/lut3d';
 import { PACKS, customLookId, lookFile, registerCustomLook, stockForPack, withLook } from '../../src/film/looks';
 import { filmPrint, filmPrintBlend, filmTextureData, filmUniforms } from '../../src/engine/film';
+import { scanUsmApply, scanUsmChange, scanUsmSigma } from '../../src/engine/scanusm';
 import { filmEdgesGain, filmStructureLight } from '../../src/engine/filmdev';
 import { scatterImage, SCATTER_DEFAULTS } from '../../src/engine/scatter';
 import { normalizeSettings, settingsFromRecipe, withoutProfileFields } from '../../src/film/creative';
@@ -461,7 +462,7 @@ async function probeFilm(eng: Engine) {
   const base = developUniforms(defaultRecipe(), stageCtx);
   const includes = ['stages/tone.glsl', 'stages/input.glsl', 'stages/output.glsl', 'stages/lut.glsl', 'stages/filmcore.glsl', 'stages/film.glsl'];
   // The stage test has its own sampler for the film (the develop pass shares uLutTex).
-  out.stage = probeStage(eng, includes, 'stageFilmPrint(c)', inputs, {
+  out.stage = probeStage(eng, includes, 'stageFilmPrint(c, vec2(0.5))', inputs, {
     full: { uniforms: { ...base, uLutTex: LUT_UNIT, uFilmTex: LUT_UNIT, ...filmUniforms(film, 1) }, ref: (c: Vec3) => filmPrint(film, c) },
     half: { uniforms: { ...base, uLutTex: LUT_UNIT, uFilmTex: LUT_UNIT, ...filmUniforms(film, 0.5) }, ref: (c: Vec3) => {
       const f = filmPrint(film, c), n = toneProfileRgb(c, 0, 0);
@@ -514,6 +515,42 @@ async function probeFilm(eng: Engine) {
   const filmV1 = { ...filmRecipe, filmVersion: undefined };
   out.engineFilmV1 = compare(eng.readPixels(src, filmV1, w, h, 1), c => filmPrint(film, c));
   for (const blacks of [-60, 60]) out[`engineFilmBlacks${blacks}`] = compare(eng.readPixels(src, { ...filmRecipe, blacks }, w, h, 1), c => blacksPrint(filmPrint(film, c), blacks));
+  // Scanner sharpening (scanusm.ts) through the whole engine: a near-grey square and a one-pixel line
+  // on a dark ground (values exact in half floats), Film structure off so the scan is filmPrint's.
+  // At 1:1, half size (σ 0.35) and a third (σ 0.23, below darktable's 0.3: no change), the render
+  // with it on against the reference: scanUsmChange on the linear scan, added by scanUsmApply.
+  {
+    const SW = 48, SH = 24, ground: Vec3 = [0.0625, 0.0625, 0.0625], square: Vec3 = [0.5, 0.4375, 0.375], line: Vec3 = [0.3125, 0.3125, 0.3125];
+    const scene = (x: number, y: number): Vec3 => x === 6 ? line : x >= 12 && x < 36 && y >= 6 && y < 18 ? square : ground;
+    const data = new Uint16Array(SW * SH * 4);
+    for (let y = 0; y < SH; y++) for (let x = 0; x < SW; x++) data.set([...scene(x, y).map(halfOf), halfOf(1)], 4 * (y * SW + x));
+    const on = { ...filmRecipe, filmStructure: 0, scanSharpening: true }, off = { ...on, scanSharpening: false };
+    const scan = new Float32Array(SW * SH * 3), print: Vec3[] = [];
+    for (let y = 0; y < SH; y++) for (let x = 0; x < SW; x++) {
+      const p = filmPrint(film, scene(x, y));
+      print.push(p);
+      scan.set(p.map(srgbEotf), 3 * (y * SW + x));
+    }
+    for (const k of [1, 2, 3]) {
+      const s = eng.sourceFromHalf({ width: SW, height: SH, mode: InputMode.SceneLinear, white: null, lens: null, camera: null, frame: null, fullWidth: SW * k, fullHeight: SH * k, data });
+      const sigma = scanUsmSigma(1 / k);
+      const change = sigma ? scanUsmChange(scan, SW, SH, sigma) : new Float32Array(SW * SH * 3);
+      const pxOn = eng.readPixels(s, on, SW, SH, 1).slice(), pxOff = eng.readPixels(s, off, SW, SH, 1).slice();
+      let worst = 0, worstOff = 0, moved = 0, refMoved = 0, sum = 0;
+      for (let i = 0; i < SW * SH; i++) {
+        const want = display(scanUsmApply(print[i], [...change.subarray(3 * i, 3 * i + 3)]));
+        const plain = display(print[i]);
+        for (let c = 0; c < 3; c++) {
+          const e = Math.abs(pxOn[4 * i + c] - want[c]);
+          worst = Math.max(worst, e); sum += e;
+          worstOff = Math.max(worstOff, Math.abs(pxOff[4 * i + c] - plain[c]));
+          moved = Math.max(moved, Math.abs(pxOn[4 * i + c] - pxOff[4 * i + c]));
+          refMoved = Math.max(refMoved, Math.abs(want[c] - plain[c]));
+        }
+      }
+      out[`engineScanUsm1to${k}`] = { sigma, worst8bit: +worst.toFixed(2), mean8bit: +(sum / (SW * SH * 3)).toFixed(3), offWorst8bit: +worstOff.toFixed(2), largestChange8bit: moved, referenceLargestChange8bit: +refMoved.toFixed(1) };
+    }
+  }
   // Diagnosis: the film recipe at Amount 0 against the neutral render, pixel for pixel.
   const n0 = eng.readPixels(src, plain, w, h, 1).slice(), f0 = eng.readPixels(src, { ...filmRecipe, lookAmount: 0 }, w, h, 1).slice();
   out.neutralAll = compare(n0, c => toneProfileRgb(c, 0, 0) as Vec3, false).errors;
@@ -2822,6 +2859,16 @@ try {
     stripHost.style.cssText = 'position:fixed;top:660px;left:0;width:900px;z-index:100';
     document.body.append(stripHost);
     useApp.setState({ photos: [...useApp.getState().photos, ...stripPhotos], filter: { ...NO_FILTER, rating: new URLSearchParams(location.search).has('library') ? 0 : 2 }, active: 2 });
+    // &filmlook: the active photo on Spectral Film's Gold 200, to show its Scanner sharpening checkbox.
+    if (new URLSearchParams(location.search).has('filmlook')) useApp.setState(st => ({ photos: st.photos.map((p, i) => i === st.active ? { ...p, recipe: withLook(defaultRecipe(), 'film', 'gold200') } : p) }));
+    // &tip: show its tooltip, as on hover, for a screenshot (the global pill, then the checkbox's own placement).
+    if (new URLSearchParams(location.search).has('filmlook') && new URLSearchParams(location.search).has('tip')) {
+      const rules = [...document.styleSheets].flatMap((sh) => { try { return [...sh.cssRules]; } catch { return []; } }).filter((r): r is CSSStyleRule => r instanceof CSSStyleRule);
+      const of = (start: string) => rules.filter(r => r.selectorText.startsWith(start)).map(r => r.style.cssText).join(';');
+      const style = document.createElement('style');
+      style.textContent = `.look-scan-sharpening[data-tip]::after { ${of('[data-tip]:hover::after')} } .look-scan-sharpening[data-tip]::after { ${of('.look-scan-sharpening[data-tip]:hover::after')} }`;
+      document.head.append(style);
+    }
     createRoot(stripHost).render(createElement(Filmstrip));
     // The Library grid, with a folded RAW+JPEG pair, when asked (?library).
     if (new URLSearchParams(location.search).has('library')) {
@@ -3306,7 +3353,12 @@ if (photoArg) {
       defaults:base,
       busy:{...base,dehaze:30,sharpen:40,highlights:-40,halation:30,color:colour as Recipe['color'],masks:[gradient,brushMask]},
       cropped:{...base,dehaze:-20,crop:{...FULL,x:0.1,y:0.05,w:0.8,h:0.85,angle:4}},
+      // Spectral Film with its scanner sharpening, with Clarity and Sharpening after it and alone;
+      // Film structure off. (Clarity's preview levels make `preview` differ, with or without it.)
+      filmScan:{...withLook(base,'film','gold200'),filmStructure:0,clarity:25,sharpen:30},
+      filmScanAlone:{...withLook(base,'film','gold200'),filmStructure:0},
     };
+    await eng.prepare(recipes.filmScan);
     const views:Record<string,{x:number;y:number;w:number;h:number}>={centre:{x:0.375,y:0.375,w:0.25,h:0.25},corner:{x:0.75,y:0.75,w:0.25,h:0.25},origin:{x:0,y:0,w:0.25,h:0.25},highlight:{x:0.62,y:0.18,w:0.25,h:0.25}};
     const compare=(a:Uint8Array,b:Uint8Array)=>{let worst=0,off=0;for(let i=0;i<a.length;i++){const d=Math.abs(a[i]-b[i]);if(d>worst)worst=d;if(d>1)off++;}return {worst,over1:off};};
     for(const [rn,r] of Object.entries(recipes))for(const [vn,v] of Object.entries(views)){

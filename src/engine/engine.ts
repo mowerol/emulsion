@@ -49,6 +49,7 @@ import { ANALYSIS_MAX, SQRT_EPS, ambientLight, minTransmission, windows } from '
 import { GAMMAS, LOG_GAMMAS, clarityScale, levelSize, numLevels } from './locallaplacian';
 import { amountScales, scales, regionFineScales, isRegionCoarse } from './equalizer';
 import { usmKernel, usmParams, type UsmParams } from './usm';
+import { SCAN_USM_AMOUNT, scanUsmKernel, scanUsmSigma } from './scanusm';
 import { DEFAULTS as CE, SAT_SHIFT, WHITE, colorEqLuts, pixelUvl, type ColorEqLuts, type ColorEqParams } from './colorequal';
 import { BRIGHT_RANGE, HUE_DEGREES, HUE_MAX, SAT_RANGE, filmStructureOf, type ColorAdjust } from '../film/recipe';
 import { autoContrast, borderFor, gaussian1d, iterationsFor, kernelFor, TILE } from './capture';
@@ -387,6 +388,8 @@ class Lane {
   filmDevMade: { input: WebGLTexture; key: string; live: string; out: Target } | null = null;
   /** Film structure (film version 2): the change it makes to the light the film sees, made from `input` for `key`; `shape` is everything but its amount, which a live drag scales. */
   filmStructMade: { input: WebGLTexture; key: string; shape: string; amount: number; out: Target } | null = null;
+  /** Spectral Film's scanner sharpening: its change to the scan, made from `input` for `key`; `shape` is its blur and size, which a live drag keeps. */
+  scanUsmMade: { input: WebGLTexture; key: string; shape: string; out: Target } | null = null;
   /** The retouched source: made from `input` at 1/k for `spots`; `src` is the source it stands for. */
   /** `list`: the spots it holds, in order, so a spot added after them runs on `out` alone. */
   retouchMade: { input: WebGLTexture; spots: string; list: RetouchSpot[]; removeKey: string; k: number; out: Target; src: Source } | null = null;
@@ -573,6 +576,7 @@ export class Engine {
   private foldP: Program;
   private csP: Program;
   private usmP: Program;
+  private scanUsmP: Program;
   private ceP: Program;
   /** The equalizer's LUTs for the latest few settings (a look's and the photo's instances alternate). */
   private ceLuts = new Map<string, ColorEqLuts>();
@@ -648,6 +652,7 @@ export class Engine {
     this.eqP = this.gpu.program(SHADERS.vertex, SHADERS.eq);
     this.csP = this.gpu.program(SHADERS.vertex, SHADERS.cs);
     this.usmP = this.gpu.program(SHADERS.vertex, SHADERS.usm);
+    this.scanUsmP = this.gpu.program(SHADERS.vertex, SHADERS.scanusm);
     this.ceP = this.gpu.program(SHADERS.vertex, SHADERS.ce);
     // Full-size pyramids are large: keep only the latest two sizes (preview and full resolution).
     this.foldP = this.gpu.program(SHADERS.vertex, SHADERS.maskFold);
@@ -815,6 +820,8 @@ export class Engine {
       if (this.L.dhAmbient?.input === src.tex) this.L.dhAmbient = null;
       const fs = this.L.filmStructMade;
       if (fs && [src.tex, src.denoised, this.L.noiseMade?.out.tex, this.L.profMade?.out.tex, this.L.lensMade?.out.tex, this.L.retouchMade?.out.tex].includes(fs.input)) { this.gpu.free(fs.out); this.L.filmStructMade = null; }
+      const su = this.L.scanUsmMade;
+      if (su && [src.tex, src.denoised, this.L.noiseMade?.out.tex, this.L.profMade?.out.tex, this.L.lensMade?.out.tex, this.L.retouchMade?.out.tex].includes(su.input)) { this.gpu.free(su.out); this.L.scanUsmMade = null; }
       const fd = this.L.filmDevMade;
       if (fd && (fd.input === src.tex || fd.input === this.L.lensMade?.out.tex || fd.input === this.L.retouchMade?.out.tex)) { this.gpu.free(fd.out); this.L.filmDevMade = null; }
       if (this.L.lensMade?.input === src.tex) { this.gpu.free(this.L.lensMade.out); this.L.lensMade = null; }
@@ -854,6 +861,7 @@ export class Engine {
     if (L.lensMade) g.free(L.lensMade.out);
     if (L.filmDevMade) g.free(L.filmDevMade.out);
     if (L.filmStructMade) g.free(L.filmStructMade.out);
+    if (L.scanUsmMade) g.free(L.scanUsmMade.out);
     if (L.retouchMade) g.free(L.retouchMade.out);
     if (L.csOut) g.free(L.csOut);
     this.freeEq();
@@ -874,7 +882,7 @@ export class Engine {
     L.stack.release();
     L.brushes.reset();
     L.objects.reset();
-    L.noiseMade = L.profMade = L.lensMade = L.filmDevMade = L.filmStructMade = L.retouchMade = L.eq = L.usm = L.ce = null;
+    L.noiseMade = L.profMade = L.lensMade = L.filmDevMade = L.filmStructMade = L.scanUsmMade = L.retouchMade = L.eq = L.usm = L.ce = null;
     L.csOut = null;
     L.csMade = L.eqMade = L.eqPhoto = L.usmMade = L.ceMade = L.ceScene = L.ceLookMade = L.llMade = L.refineMade = null;
   }
@@ -1817,6 +1825,7 @@ export class Engine {
     if (this.L.lensMade?.out.w === w && this.L.lensMade.out.h === h) { this.gpu.free(this.L.lensMade.out); this.L.lensMade = null; }
     if (this.L.filmDevMade?.out.w === w && this.L.filmDevMade.out.h === h) { this.gpu.free(this.L.filmDevMade.out); this.L.filmDevMade = null; }
     if (this.L.filmStructMade?.out.w === w && this.L.filmStructMade.out.h === h) { this.gpu.free(this.L.filmStructMade.out); this.L.filmStructMade = null; }
+    if (this.L.scanUsmMade?.out.w === w && this.L.scanUsmMade.out.h === h) { this.gpu.free(this.L.scanUsmMade.out); this.L.scanUsmMade = null; }
     if (this.L.retouchMade?.out.w === w && this.L.retouchMade.out.h === h) { this.gpu.free(this.L.retouchMade.out); this.L.retouchMade = null; }
     if (this.L.csOut && this.L.csOut.w === w && this.L.csOut.h === h) {
       this.gpu.free(this.L.csOut);
@@ -3778,7 +3787,11 @@ export class Engine {
     // Film structure (film version 2) changes the light at the film stage, so every map made from the
     // print after it (Clarity before Exposure excepted, Sharpening) is keyed on it (prepareStructure).
     const structure = recipe?.filmVersion === 2 && src.mode === InputMode.SceneLinear && g.hdr && !opts.compare && !picking ? filmStructureOf(recipe) : null;
-    const structureKey = structure && (structure.edges > 0 || structure.softness > 0) ? `|structure:${structure.edges},${structure.softness}` : '';
+    // Spectral Film's scanner sharpening changes the scan, before Clarity and Sharpening, so they are
+    // keyed on it too (prepareScan). Its blur is in full-resolution pixels: null when too small to act.
+    const scanSigma = recipe?.scanSharpening && u.uFilmOn === 1 && g.hdr && !opts.compare && !picking ? scanUsmSigma(pxScale(src)) : null;
+    const structureKey = (structure && (structure.edges > 0 || structure.softness > 0) ? `|structure:${structure.edges},${structure.softness}` : '')
+      + (scanSigma ? `|scan:${scanSigma}` : '');
     const photoClarity = passes.clarity ? recipe!.clarity : 0;
     const scalable = !!ll && passes.clarity && !maskClarity.length;
     const clarityStage = scalable ? `sign:${Math.sign(photoClarity)}` : pick(u, CLARITY_STAGE);
@@ -3974,7 +3987,52 @@ export class Engine {
       L.filmStructMade = { input: src.tex, key, shape, amount, out };
       structureTex = out.tex; u.uFilmStructure = 1;
     }.bind(this);
-    if (!detailLog) yield* prepareStructure();
+    // Spectral Film's scanner sharpening (scanusm.ts): darktable spektrafilm's unsharp mask on the
+    // scan. Tap 16 writes the scan (after Film structure), the scanusm passes make the change, and the
+    // develop pass adds it to the scan (stages/film.glsl) from unit 1, the legacy scanner sharpness's,
+    // which is off whenever this is on (params.ts). A live drag holds it, as it does Film structure.
+    const prepareScan = function* (this: Engine): Generator<void> {
+      const L = this.L;
+      u.uScanUsmOn = 0;
+      if (!scanSigma) { if (L.scanUsmMade) { g.free(L.scanUsmMade.out); L.scanUsmMade = null; } return; }
+      const shape = `${scanSigma}|${src.w}x${src.h}`;
+      const key = `${shape}|${ceKey}|${pick(u, BEFORE_FILM)}|${pick(u, ['uFilmKey'])}|${L.filmStructMade?.key ?? ''}|${u.uFilmStructure ?? 0}|${detailLog ? `${llKey}|${photoClarity}` : ''}|${L.stack.generation}`;
+      const made = L.scanUsmMade;
+      if (made?.input === src.tex && (made.key === key || opts.live && made.shape === shape)) {
+        if (made.key !== key) this.mapsHeld = true;
+        sharp = made.out.tex; u.uScanUsmOn = 1;
+        return;
+      }
+      // Half floats, as Film structure's: the change is 0.7 × a difference of nearby values.
+      const scan = g.target(src.w, src.h, true);
+      const across = g.target(src.w, src.h, true);
+      const out = made?.out.w === src.w && made.out.h === src.h ? made.out : g.target(src.w, src.h, true);
+      if (made && out !== made.out) g.free(made.out);
+      L.scanUsmMade = null;
+      const clip = g.clip;
+      g.clip = null;
+      try {
+        bindDevelop(clarity);
+        u.uScanUsmOn = 0;
+        tap(scan, 16, { uTextureOn: eqOn ? 1 : 0, uClarityOn: detailLog && (ll || previewClarity) ? 1 : 0 });
+        yield;
+        const k = scanUsmKernel(scanSigma);
+        const common = { uIn: 0, uScan: 1, uAmount: SCAN_USM_AMOUNT, uG: Array.from({ length: 9 }, (_, i) => k[i] ?? 0), uGHalf: (k.length - 1) / 2 };
+        g.bind(0, scan.tex); g.bind(1, g.blackTexture);
+        this.scanUsmP.set({ ...common, uMode: 0 });
+        g.draw(this.scanUsmP, across, across.w, across.h);
+        g.bind(0, across.tex); g.bind(1, scan.tex);
+        this.scanUsmP.set({ ...common, uMode: 1 });
+        g.draw(this.scanUsmP, out, out.w, out.h);
+      } finally {
+        g.clip = clip;
+        g.free(scan);
+        g.free(across);
+      }
+      L.scanUsmMade = { input: src.tex, key, shape, out };
+      sharp = out.tex; u.uScanUsmOn = 1;
+    }.bind(this);
+    if (!detailLog) { yield* prepareStructure(); yield* prepareScan(); }
     const previewClarity = directPreview ? preview?.clarityMap : null;
     if (previewClarity) {
       clarity = previewClarity.tex; u.uClarityScale = previewClarity.scale; u.uClarityPreview = 1; this.mapsHeld = true;
@@ -4014,7 +4072,7 @@ export class Engine {
       clarity = out.tex;
       u.uClarityScale = buildAmount === photoClarity ? 1 : clarityScale(photoClarity, buildAmount)!;
     }
-    if (detailLog) yield* prepareStructure();
+    if (detailLog) { yield* prepareStructure(); yield* prepareScan(); }
     if (opts.products) {
       if (ll) {
         opts.products.clarity = this.L.clarityBoundaries;
