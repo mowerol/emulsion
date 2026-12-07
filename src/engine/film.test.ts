@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { filmCorrection, filmExposure, filmPrint, filmPrintBlend, filmTextureData, parseFilm, FilmError } from './film';
+import { filmCorrection, filmExposure, filmPrint, filmPrintBlend, filmPrintRange, filmTextureData, parseFilm, FilmError } from './film';
 import { blacksPrint } from './blacks';
 import { adaptiveWhiteValue } from './adaptivetone';
 import type { Vec3 } from '../film/stocks';
@@ -112,5 +112,30 @@ describe('Spectral Film in the Look editor', () => {
   it('is not offered as a base LUT', () => {
     expect(lutBase('film', 'gold200')).toBeNull();
     expect(lutBase('t3mujinpack', 'gold200')).not.toBeNull();
+  });
+});
+
+describe('the print\'s range on the histogram', () => {
+  it('puts a negative\'s paper black and white inside the frame', () => {
+    const { black, white } = filmPrintRange(load('kodak_portra_400'));
+    expect(black * 255).toBeGreaterThan(10);
+    expect(black * 255).toBeLessThan(20);
+    expect(white * 255).toBeGreaterThan(210);
+    expect(white * 255).toBeLessThan(225);
+  });
+  it('gives a slide scanned with levels a wider range than its print', () => {
+    const neg = filmPrintRange(load('kodak_portra_400'));
+    const b = readFileSync('public/looks/film/v2/fujifilm_velvia_100.film');
+    const slide = filmPrintRange(parseFilm(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength)));
+    expect(slide.black).toBeLessThan(neg.black);
+    expect(slide.white).toBeGreaterThan(neg.white);
+    expect([neg.slide, slide.slide]).toEqual([false, true]);
+  });
+  it('opens towards 0 and 1 as Amount falls', () => {
+    const f = load('kodak_portra_400');
+    const full = filmPrintRange(f), half = filmPrintRange(f, 0.5);
+    expect(half.black).toBeCloseTo(full.black / 2, 6);
+    expect(1 - half.white).toBeCloseTo((1 - full.white) / 2, 6);
+    expect(filmPrintRange(f, 0)).toEqual({ black: 0, white: 1, slide: false });
   });
 });

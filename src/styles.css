@@ -93,6 +93,10 @@
   --hist-g: rgba(88, 196, 104, 0.72);
   --hist-b: rgba(86, 130, 236, 0.72);
   --hist-luma: rgba(160, 160, 160, 0.28);
+  /* Beyond a film print's paper black and white (the histogram is dark in every theme). */
+  --hist-beyond: rgba(0, 0, 0, 0.5);
+  --hist-edge: rgba(255, 255, 255, 0.6);
+  --hist-hatch: rgba(255, 255, 255, 0.09);
 }
 
 * { box-sizing: border-box; }
@@ -398,6 +402,14 @@ body:has(.library-fullscreen) { min-width: 0; }
 .histogram-clip button:hover { color: var(--muted); }
 .histogram-clip button[aria-pressed='true'] { color: var(--fg); background: var(--raise); }
 .histogram-clip .on { color: var(--accent); }
+.histogram-print { align-self: center; padding: 0 4px; border-radius: 4px; cursor: default; }
+.histogram-print:hover, .histogram-print:focus-visible { color: var(--muted); }
+.histogram-print[data-tip]:hover::after, .histogram-print[data-tip]:focus-visible::after,
+.histogram [data-side][data-tip]:hover::after { width: 248px; white-space: normal; text-align: left; }
+/* Over a hatched band the tip hangs from that side of the graph. */
+.histogram-plot { position: relative; }
+.histogram [data-side='black'][data-tip]:hover::after { left: 0; transform: none; }
+.histogram [data-side='white'][data-tip]:hover::after { left: auto; right: 0; transform: none; }
 .order { display: grid; gap: 3px; padding: 14px 0 16px; border-bottom: 1px solid var(--line); }
 .order-frame { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
 .order-line { font-size: 15px; font-weight: 600; text-wrap: balance; }
