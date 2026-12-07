@@ -34,7 +34,7 @@ sed -n '/^static float calcPCVignetteFactor/,/^}/p' "$DIR/iptransform.cc"
 cat <<'CPP'
 int main() {
   int sizes[3][2] = {{600, 400}, {400, 600}, {500, 500}};
-  double strengths[3] = {0.6, 1.5, 3.0};
+  double strengths[6] = {0.6, 1.5, 3.0, -0.6, -1.5, -3.0};
   int pts[7][2] = {{0,0},{10,10},{150,100},{300,200},{60,350},{250,30},{499,399}};
   printf("[\n");
   bool first = true;

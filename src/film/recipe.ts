@@ -238,7 +238,7 @@ export const SLIDERS: SliderDef[] = [
   { key: 'glow', label: 'Glow', group: 'optics', min: 0, max: 100, step: 1, hint: 'Diffuses light around bright areas and softens contrast.' },
   { key: 'glowSize', label: 'Glow size', group: 'optics', min: 20, max: 400, step: 1, default: 100, format: v => `${v}%`, hint: 'How far the diffused light spreads.' },
   { key: 'filmStructure', label: 'Film structure', group: 'optics', min: 0, max: 100, step: 1, hint: 'Softens the finest texture and crisps edges, as film does (spektrafilm’s scatter and DIR couplers). Best judged at 100% zoom.' },
-  { key: 'vignette', label: 'Vignette', group: 'optics', min: 0, max: 100, step: 1 },
+  { key: 'vignette', label: 'Vignette', group: 'optics', min: -100, max: 100, step: 1, format: formatSigned, hint: 'Darkens the corners of the crop; negative values brighten them instead.' },
   { key: 'grain', label: 'Amount', group: 'grain', min: 0, max: 100, step: 1, stockKey: 'grain' },
   { key: 'grainIso', label: 'Speed', group: 'grain', min: ISO_MIN, max: ISO_MAX, step: 1, stockKey: 'grainIso', log: true, hint: 'The film’s speed (ISO): faster film has coarser grain.', format: (v) => `${Math.round(v)}` },
   { key: 'grainMidtones', label: 'Mid-tones', group: 'grain', grainType: 'classic', min: 0, max: 100, step: 1, default: 100, hint: 'How much the grain fades in shadows and highlights, as on a photographic print. At 0 it is even across every tone.', format: (v) => `${v}%` },

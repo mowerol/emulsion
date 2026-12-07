@@ -5,20 +5,21 @@
 // rtengine/iptransform.cc at 64c2d90a3248c7ad41842d9162368858b61aac6a). It multiplies scene-linear
 // light by a factor that falls from 1 inside an inner ellipse to 2^-strength at an outer ellipse
 // through the crop's corners, along cos⁴ of the distance between them. It is fitted to the crop,
-// so the corners of whatever is kept darken.
+// so the corners of whatever is kept darken. A negative strength brightens them instead, rising to
+// 2^-strength along 1 − sin⁴ (RawTherapee's own branch for a scale above 1).
 //
-// Ported: the strength (EV) and feather, with roundness at RawTherapee's default 50 (an ellipse in
-// the crop's own aspect) and only the darkening branch (strength ≥ 0), which is all the Amount
-// slider reaches. Not ported: roundness away from 50 (the super-ellipse and circle branches) and
-// the fade-out RawTherapee draws outside the crop box, which Emulsion never shows.
+// Ported: the strength (EV), both its darkening and brightening branches, and feather, with
+// roundness at RawTherapee's default 50 (an ellipse in the crop's own aspect). Not ported:
+// roundness away from 50 (the super-ellipse and circle branches) and the fade-out RawTherapee
+// draws outside the crop box, which Emulsion never shows.
 //
-// The Amount slider (0-100) maps onto strength 0-3 EV, so 20 is RawTherapee's default 0.6 EV.
-// Feather stays at RawTherapee's default 50.
+// The Amount slider (-100 to 100) maps onto strength -3 to 3 EV, inside RawTherapee's own -6 to 6,
+// so 20 is RawTherapee's default 0.6 EV. Feather stays at RawTherapee's default 50.
 
 export const VIGNETTE_MAX_EV = 3;
 export const VIGNETTE_FEATHER = 50;
 
-/** Amount (0-100) → RawTherapee's strength in EV. */
+/** Amount (-100 to 100) → RawTherapee's strength in EV. */
 export const vignetteStrength = (amount: number) => (amount / 100) * VIGNETTE_MAX_EV;
 
 export interface PcVignette {
@@ -69,6 +70,7 @@ export function vignetteAt(c: [number, number], scale: number, ieMul = (1 - VIGN
   const t = Math.SQRT2 * Math.hypot(c[0] - 0.5, c[1] - 0.5);
   if (t <= ieMul) return 1;
   if (t >= 1) return scale;
-  const v = Math.cos(Math.PI / 2 * (t - ieMul) / (1 - ieMul)) ** 4;
+  const a = Math.PI / 2 * (t - ieMul) / (1 - ieMul);
+  const v = scale < 1 ? Math.cos(a) ** 4 : 1 - Math.sin(a) ** 4;
   return scale + v * (1 - scale);
 }

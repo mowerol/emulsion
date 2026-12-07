@@ -3464,7 +3464,7 @@ export class Engine {
     u.uGeoW = geo[2];
     // The vignette fits the crop: each source pixel's place in it. Only when it is on, so a crop
     // without one leaves the maps keyed on it (Clarity's) alone.
-    if ((u.uVigScale as number) < 1) [u.uVigGeoU, u.uVigGeoV, u.uVigGeoW] = invert3(geo);
+    if ((u.uVigScale as number) !== 1) [u.uVigGeoU, u.uVigGeoV, u.uVigGeoW] = invert3(geo);
     u.uOutside = opts.outside ?? [0, 0, 0];
     u.uGrainFull = [src.fullW, src.fullH];
     u.uView = [view.x, view.y, view.w, view.h];
