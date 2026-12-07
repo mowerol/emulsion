@@ -115,7 +115,10 @@ export class ThumbStore {
     // Shown again: the last to be let go.
     const o = this.originals.get(path);
     if (o) { this.originals.delete(path); this.originals.set(path, o); }
-    for (const [id, d] of this.developed) if (d.path === path) { this.developed.delete(id); this.developed.set(id, d); }
+    // Collected first: a Map's iterator reaches an entry moved to its end again, so moving it while
+    // iterating never finished (the page froze on any photo with a developed thumbnail).
+    const shown = [...this.developed].filter(([, d]) => d.path === path);
+    for (const [id, d] of shown) { this.developed.delete(id); this.developed.set(id, d); }
   }
 
   /** Let go of the least recently shown thumbnails beyond the budgets, except those a frame on screen or a fetch still needs. */
