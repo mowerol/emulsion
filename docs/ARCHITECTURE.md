@@ -111,6 +111,17 @@ simulation takes a control differently, its own maps sit in a subfolder
 (`FUJI_SIM_CONTROL_FILES`) and replace the shared ones on their side of 0 (`withSimControls`), so
 a step never mixes two simulations' measurements.
 
+A recipe can also start from Acros or Monochrome, plain or with a filter (`isFujiMonoSim`; not
+Sepia). Their LUT stage runs after the grey mixer and the look's desaturation, so it only sees grey.
+The camera has no Colour in these modes, and its Colour Chrome and FX Blue leave them unchanged, so
+those are left out (`monoFujiRecipe`, hidden in the Fuji Editor). Highlight and Shadow act through
+their effect on grey, as one curve on each channel (`monoPlan`), from maps measured on each family's
+own JPEGs (`acros/`, `monochrome/`; a filter variant takes its family's). Monochromatic Colour (the
+recipe's `toning`, warm–cool and magenta–green) then tints each grey, from maps measured on both
+families (`monochromatic/`, at ±5 and ±9; the two axes add). White balance and its shift
+act on the scene before the grey mixer, so they change how colours separate into grey, as in the
+camera.
+
 ### Haze removal
 
 Dehaze is darktable's haze removal (`hazeremoval.c`, He et al.'s dark channel prior and guided filter), in darktable's place: on the scene-linear input, after lens correction, before exposure (`stageDehaze`, also in the tone equalizer map and highlight extraction passes). `engine/dehaze.ts` is the reference.

@@ -4,7 +4,7 @@
 // source names the simulation and carries the recipe, and is baked into one LUT when used.
 
 import type { ProfileSettings } from './creative';
-import { FUJI_NEUTRAL, fujiSliders, recipeLookSettings, type FujiRecipe, type FujiWb } from './fujirecipe';
+import { FUJI_NEUTRAL, fujiSliders, isFujiMonoSim, recipeLookSettings, type FujiRecipe, type FujiWb } from './fujirecipe';
 import { PACK, lookName, profileSettingsFor } from './looks';
 import type { CameraMetadata } from './profiles';
 import { WB_PRESETS, clampWhiteBalance, temperatureTint, type WhiteBalance, type Xy } from '../engine/whitebalance';
@@ -16,11 +16,17 @@ import { REC2020_TO_XYZ } from '../engine/colorbalance';
 const SIM_PACK = 'emulsion-looks';
 const SIM_CATEGORY = 'Emulsion x Fuji';
 
-/** The colour film simulations a recipe can start from, in the collection's order. */
-export function fujiSimulations(): { id: StockId; name: string }[] {
+/**
+ * The film simulations a recipe can start from, in the collection's order: colour, then black and
+ * white (Acros and Monochrome, plain and with filters; `bw`). Sepia is left out: the recipe
+ * controls are unmeasured on a toned print.
+ */
+export function fujiSimulations(): { id: StockId; name: string; bw: boolean }[] {
   return Object.entries(PACK[SIM_PACK].looks)
-    .filter(([, l]) => l?.category === SIM_CATEGORY && l.settings && !l.missing && l.settings.colorBalance?.saturation_global !== -1 && !/acros|monochrome|sepia/i.test(l.name ?? ''))
-    .map(([id]) => ({ id: id as StockId, name: lookName(SIM_PACK, id as StockId) }));
+    .filter(([id, l]) => l?.category === SIM_CATEGORY && l.settings && !l.missing && l.settings.colorBalance?.saturation_global !== -1
+      && (isFujiMonoSim(id) || !/acros|monochrome|sepia/i.test(l.name ?? '')))
+    .map(([id]) => ({ id: id as StockId, name: lookName(SIM_PACK, id as StockId), bw: isFujiMonoSim(id) }))
+    .sort((a, b) => Number(a.bw) - Number(b.bw));
 }
 
 export const DEFAULT_FUJI_SIM = 'emulsion-fuji-classic-chrome' as StockId;

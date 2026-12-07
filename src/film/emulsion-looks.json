@@ -5876,5 +5876,117 @@
         "sharpness": -2
       }
     }
+  },
+  {
+    "id": "emulsion-fxw-monochrome-negative",
+    "name": "Monochrome Negative",
+    "category": "Fuji X Weekly",
+    "bw": true,
+    "revision": 1,
+    "fuji": {
+      "sim": "emulsion-fuji-acros",
+      "recipe": {
+        "wb": {
+          "mode": "daylight"
+        },
+        "highlight": 3,
+        "shadow": 0,
+        "color": 0,
+        "chrome": "off",
+        "blue": "off",
+        "wbShift": [
+          0,
+          0
+        ],
+        "grain": "strong",
+        "grainSize": "small",
+        "clarity": 0,
+        "sharpness": -2
+      }
+    }
+  },
+  {
+    "id": "emulsion-fxw-kentmere-pan-400",
+    "name": "Kentmere Pan 400",
+    "category": "Fuji X Weekly",
+    "bw": true,
+    "revision": 1,
+    "fuji": {
+      "sim": "emulsion-fuji-acros-g",
+      "recipe": {
+        "wb": {
+          "mode": "auto"
+        },
+        "highlight": 1,
+        "shadow": 1,
+        "color": 0,
+        "chrome": "off",
+        "blue": "off",
+        "wbShift": [
+          7,
+          6
+        ],
+        "grain": "strong",
+        "grainSize": "large",
+        "clarity": 1,
+        "sharpness": 3
+      }
+    }
+  },
+  {
+    "id": "emulsion-fxw-ilford-hp5-plus-400",
+    "name": "Ilford HP5 Plus 400",
+    "category": "Fuji X Weekly",
+    "bw": true,
+    "revision": 1,
+    "fuji": {
+      "sim": "emulsion-fuji-monochrome",
+      "recipe": {
+        "wb": {
+          "mode": "daylight"
+        },
+        "highlight": -1,
+        "shadow": 1,
+        "color": 0,
+        "chrome": "off",
+        "blue": "off",
+        "wbShift": [
+          1,
+          -8
+        ],
+        "grain": "strong",
+        "grainSize": "large",
+        "clarity": 0,
+        "sharpness": -2
+      }
+    }
+  },
+  {
+    "id": "emulsion-fxw-ilford-pan-f-plus-50",
+    "name": "Ilford Pan F Plus 50",
+    "category": "Fuji X Weekly",
+    "bw": true,
+    "revision": 1,
+    "fuji": {
+      "sim": "emulsion-fuji-monochrome",
+      "recipe": {
+        "wb": {
+          "mode": "daylight"
+        },
+        "highlight": 0,
+        "shadow": 1,
+        "color": 0,
+        "chrome": "off",
+        "blue": "off",
+        "wbShift": [
+          1,
+          -6
+        ],
+        "grain": "weak",
+        "grainSize": "large",
+        "clarity": 2,
+        "sharpness": 0
+      }
+    }
   }
 ]
