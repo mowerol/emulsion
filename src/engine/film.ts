@@ -21,6 +21,7 @@
 import type { Vec3 } from '../film/stocks';
 import { blacksPrint } from './blacks';
 import { adaptiveWhiteValue } from './adaptivetone';
+import { LUMA_REC709, REC2020_TO_SRGB, mulVec, srgbEotf, srgbOetf } from './color';
 
 /** What a .film file's JSON holds (tools/spektrabake/main.c cmd_bake). */
 export interface FilmMeta {
@@ -178,6 +179,23 @@ export function filmDevelop(f: FilmData, e: Vec3, corr: Vec3): Vec3 {
 export function filmPrint(f: FilmData, x: Vec3): Vec3 {
   const e = filmExposure(f, x);
   return filmDevelop(f, e, filmCorrection(f, e));
+}
+
+/**
+ * Where the stock's print ends, as the histogram counts it (engine/histogram.ts): the print of no
+ * light (paper black, or a slide's densest film) and of the brightest light the tables take (paper
+ * white, or a slide's clear film), through Output to sRGB, as Rec.709 luma of the encoded values,
+ * 0 to 1, and whether the stock is a slide. `amount` (0 to 1, the look's Amount) blends towards the camera profile's print, which
+ * reaches 0 and 1. The stock's own limits: Whites, Blacks and the curve can move the photo past them.
+ */
+export function filmPrintRange(f: FilmData, amount = 1): { black: number; white: number; slide: boolean } {
+  const [lo, hi] = f.meta.shaper;
+  const luma = (light: number) => {
+    const linear = mulVec(REC2020_TO_SRGB, filmPrint(f, [light, light, light]).map(v => srgbEotf(Math.min(1, Math.max(0, v)))) as Vec3);
+    return linear.reduce((t, v, k) => t + LUMA_REC709[k] * srgbOetf(Math.min(1, Math.max(0, v))), 0);
+  };
+  const a = Math.min(1, Math.max(0, amount));
+  return { black: a * luma(2 ** lo), white: 1 - a * (1 - luma(2 ** hi)), slide: f.meta.print === 'scan' };
 }
 
 /**

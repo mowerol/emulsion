@@ -31,13 +31,14 @@ import { blackToeLift, toneForward, toneProfileRgb } from '../../src/engine/tone
 import { blacksPrint } from '../../src/engine/blacks';
 import { adaptiveBlackLift } from '../../src/engine/adaptivetone';
 import { histogram } from '../../src/engine/histogram';
-import { drawHistogram } from '../../src/ui/Histogram';
+import { drawHistogram, Histogram as HistogramPanel } from '../../src/ui/Histogram';
 import { createElement } from 'react';
 import { KeywordControls, MetadataControls } from '../../src/ui/MetadataControls';
 import { KeywordList } from '../../src/ui/KeywordList';
 import { makePreset, useMetaPresets } from '../../src/library/metapresets';
 import { NO_META } from '../../src/library/meta';
 import { createRoot } from 'react-dom/client';
+import { flushSync } from 'react-dom';
 import { CurveEditor } from '../../src/ui/CurveEditor';
 import { WhiteBalanceControls } from '../../src/ui/WhiteBalanceControls';
 import { whiteBalanceMatrix, whiteXy, type Xy } from '../../src/engine/whitebalance';
@@ -79,8 +80,8 @@ import { clarityLogInput, logLightness, logShift, lumY } from '../../src/engine/
 import { LUT_UNIT } from '../../src/engine/params';
 import { loadLut, setLooksBase } from '../../src/engine/lutstore';
 import { tetrahedral, textureData, type Clut } from '../../src/engine/lut3d';
-import { PACKS, customLookId, lookFile, registerCustomLook, stockForPack, withLook } from '../../src/film/looks';
-import { filmPrint, filmPrintBlend, filmTextureData, filmUniforms } from '../../src/engine/film';
+import { PACKS, customLookId, lookFile, recipeLookFile, registerCustomLook, stockForPack, withLook } from '../../src/film/looks';
+import { filmPrint, filmPrintBlend, filmPrintRange, filmTextureData, filmUniforms } from '../../src/engine/film';
 import { scanUsmApply, scanUsmChange, scanUsmSigma } from '../../src/engine/scanusm';
 import { filmEdgesGain, filmStructureLight } from '../../src/engine/filmdev';
 import { scatterImage, SCATTER_DEFAULTS } from '../../src/engine/scatter';
@@ -2133,6 +2134,82 @@ try {
     ph.style.cssText = 'position:fixed;top:0;left:640px;width:340px;height:900px;display:grid';
     document.body.append(ph);
     createRoot(ph).render(createElement(Panel));
+  } else if (new URLSearchParams(location.search).has('printrange')) {
+    // ?printrange: the histogram marking a Spectral Film stock's print range (engine/film.ts
+    // filmPrintRange, shaded beyond), on a gradient frame developed through Portra 400 at its own
+    // range, with Whites and Blacks pushing past it, and through Velvia (a slide), then the real
+    // panel's histogram with its caption (&tip focuses it to show the explanation).
+    // &theme=light|dark sets the panel's theme.
+    const q = new URLSearchParams(location.search);
+    const theme = q.get('theme');
+    if (theme) document.documentElement.dataset.theme = theme;
+    document.body.style.background = 'var(--panel)';
+    const style = document.createElement('style');
+    style.textContent = 'body > pre, body > canvas { display: none; } .prgrid { display: grid; grid-template-columns: repeat(3, 268px); gap: 18px 24px; padding: 14px 18px; } .pr { font: 11px var(--font); color: var(--muted); } .pr canvas { display: block; width: 100%; height: 88px; background: var(--histo); border-radius: 4px; margin-top: 4px; } #prpanel { width: 268px; margin: 0 18px; }';
+    document.head.append(style);
+    const eng = new Engine(view);
+    const hc = document.createElement('canvas');
+    hc.width = 384; hc.height = 256;
+    const hg = hc.getContext('2d')!;
+    const grad = hg.createLinearGradient(0, 0, 384, 0);
+    ['#050302', '#3a1c0c', '#9a6030', '#5d8fb0', '#fbf8f0'].forEach((c, i) => grad.addColorStop(i / 4, c));
+    hg.fillStyle = grad; hg.fillRect(0, 0, 384, 256);
+    hg.fillStyle = '#2f6a2a'; hg.fillRect(40, 150, 120, 80);
+    const hsrc = eng.sourceFromImage(hc, 384, 256);
+    const plain: Recipe = { ...defaultRecipe('portra400'), grain: 0 };
+    const portra = { ...withLook(plain, 'film', 'portra400'), exposure: 1 };
+    const velvia = { ...withLook(plain, 'film', 'velvia100'), exposure: 1 };
+    const cases: [string, Recipe][] = [
+      ['Portra 400', portra],
+      ['Whites +60, Blacks −40', { ...portra, whites: 60, blacks: -40 }],
+      ['Velvia 100 (slide)', velvia],
+    ];
+    const ranges: Record<string, unknown> = {};
+    const grid = document.createElement('div');
+    grid.className = 'prgrid';
+    document.body.append(grid);
+    let first: { recipe: Recipe; data: ReturnType<typeof histogram> } | null = null;
+    for (const [name, recipe] of cases) try {
+      await eng.prepare(recipe);
+      const file = recipeLookFile(recipe);
+      const film = file?.endsWith('.film') ? (await loadLut(file))?.film : undefined;
+      const data = histogram(eng.readPixels(hsrc, recipe, 384, 256, 1));
+      if (film) data.printRange = filmPrintRange(film, recipe.lookAmount / 100);
+      first ??= { recipe, data };
+      ranges[name] = data.printRange ? { black: +(data.printRange.black * 255).toFixed(1), white: +(data.printRange.white * 255).toFixed(1), slide: data.printRange.slide } : null;
+      const box = document.createElement('div');
+      box.className = 'pr';
+      box.textContent = name;
+      const cv = document.createElement('canvas');
+      box.append(cv);
+      grid.append(box);
+      drawHistogram(cv, data);
+    } catch (e) {
+      ranges[name] = String(e) + (e instanceof Error ? e.stack : '');
+    }
+    out.printRange = ranges;
+    if (first) {
+      useApp.setState({
+        photos: [{ path: '/probe/frame.raf', rel: 'frame.raf', name: 'frame.raf', size: 1, modified: 0, recipe: first.recipe, seed: 1, white: null, rating: 0, label: null, flag: null, raw: true, pair: null }],
+        active: 0, view: 'develop', histogram: { path: '/probe/frame.raf', data: first.data },
+      });
+      const host = document.createElement('div');
+      host.id = 'prpanel';
+      document.body.append(host);
+      const root = createRoot(host);
+      flushSync(() => root.render(createElement(HistogramPanel, {})));
+      if (q.has('tip')) (host.querySelector('.histogram-print') as HTMLElement | null)?.focus();
+      // &band=black|white: the pointer over that hatched band (the tip itself needs a real hover).
+      const band = q.get('band');
+      const cv = host.querySelector('canvas');
+      if (band && cv) {
+        const box = cv.getBoundingClientRect();
+        cv.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: box.left + (band === 'black' ? 0.02 : 0.95) * box.width, clientY: box.top + 10 }));
+        await new Promise((r) => setTimeout(r, 50));
+        const tipped = host.querySelector('[data-side]');
+        out.printBand = { side: tipped?.getAttribute('data-side') ?? null, tip: tipped?.getAttribute('data-tip') ?? null };
+      }
+    }
   } else if (new URLSearchParams(location.search).has('gradingpanel')) {
     document.body.style.background = '#1c1b19';
     const style = document.createElement('style');

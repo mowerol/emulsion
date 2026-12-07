@@ -15,6 +15,8 @@ export interface Histogram {
   shadowClip: number;
   /** Fraction of pixels with any channel at 255. */
   highlightClip: number;
+  /** A Spectral Film stock's print range (engine/film.ts filmPrintRange), 0 to 1, for the histogram to mark. */
+  printRange?: { black: number; white: number; slide: boolean };
 }
 
 export function histogram(px: Uint8Array): Histogram {

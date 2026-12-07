@@ -71,6 +71,15 @@ only the brightness can change; and where there is no light at all (at Fit, the 
 screen size dips just below zero beside hard edges), each step is limited, so the pixel stays dark
 instead of running off to white.
 
+**The histogram marks the print's range.** A print can't reach past its paper's black and white
+(Portra 400's are about 14 and 218 of 255; a slide's film reaches about 3 and 226), so the
+histogram dims and hatches what lies beyond them, with a hairline at each edge, and names them
+under it ("Paper 14–218", "Film 3–226" for a slide; its tooltip explains them) (`engine/film.ts`
+`filmPrintRange`: the stock's print of no light and of the brightest light its tables take,
+through Output, as the histogram's luma; Amount below 100 opens them towards 0 and 255). They are
+the stock's own limits, for a neutral grey: Whites, Blacks and the curve can carry the photo past
+them, and a saturated colour can cross them in one channel.
+
 ## Differences
 
 Native spektrafilm's values are its interface's defaults at spektrafilm commit `28bf883`, as

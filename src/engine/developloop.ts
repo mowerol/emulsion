@@ -24,8 +24,9 @@ import type { LensMetadata } from './lenscorrection';
 import { histogram } from './histogram';
 import { framePixels, resolveFrame, type Crop, type Rect } from '../film/crop';
 import type { WarmStage } from './warm';
-import { forgetLut, provideLut, type LoadedLut } from './lutstore';
-import { adoptUserLooks } from '../film/looks';
+import { forgetLut, lutFor, provideLut, type LoadedLut } from './lutstore';
+import { filmPrintRange } from './film';
+import { adoptUserLooks, recipeLookFile } from '../film/looks';
 import { textureCensus, trackTextures, type CensusRow } from '../dev/gpumemory';
 
 /** How long the view must stay still before a zoom or pan builds the full-resolution region it needs. */
@@ -739,7 +740,11 @@ export class DevelopLoop {
         if (this.engine.waiting(st.recipe, st.compare)) return;
         const pixels = await this.engine.readPixelsAsync(hs, st.recipe, hw, hh, st.seed, st.compare);
         if (cancelled) return;
-        this.post({ type: 'histogram', path: st.histogramFor, data: histogram(pixels) });
+        const data = histogram(pixels);
+        const lookFile = st.compare ? null : recipeLookFile(st.recipe);
+        const film = lookFile?.endsWith('.film') ? lutFor(lookFile)?.film : undefined;
+        if (film && st.recipe) data.printRange = filmPrintRange(film, st.recipe.lookAmount / 100);
+        this.post({ type: 'histogram', path: st.histogramFor, data });
       } catch {
         /* the histogram is a convenience; a failed count leaves the last one */
       }
