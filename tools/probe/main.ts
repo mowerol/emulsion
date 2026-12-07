@@ -1528,8 +1528,9 @@ try {
     out.glError = eng.gpu.gl.getError();
   } else if (new URLSearchParams(location.search).has('vignette')) {
     // ?vignette: RawTherapee's post-crop vignette. The lens stage alone against the reference at
-    // points across a crop (plain, and straightened with perspective), then the whole engine on a
-    // flat grey: the cropped frame's four corners darken alike, the centre stays.
+    // points across a crop (plain, and straightened with perspective), darkening and brightening,
+    // then the whole engine on a flat grey: the cropped frame's four corners darken (or brighten)
+    // alike, the centre stays.
     const eng = new Engine(view);
     const [sw, sh] = [600, 400];
     const crops: [string, Crop, Perspective | null][] = [
@@ -1539,7 +1540,7 @@ try {
     const inputs: Vec3[] = [];
     for (let i = 0; i < 8; i++) for (let j = 0; j < 8; j++) inputs.push([0.02 + i * 0.137, 0.03 + j * 0.135, 0]);
     const stage: Record<string, unknown> = {};
-    for (const amount of [20, 100]) {
+    for (const amount of [20, 100, -20, -100]) {
       const recipe = { ...defaultRecipe(), vignette: amount };
       const u = developUniforms(recipe, stageCtx);
       for (const [name, crop, persp] of crops) {
@@ -1564,10 +1565,10 @@ try {
     const [ow, oh] = [Math.round(crop.w * sw), Math.round(crop.h * sh)];
     const run = (r: Recipe) => eng.readPixels(src, r, ow, oh, 1);
     const base: Recipe = { ...defaultRecipe(), grain: 0, crop };
-    const px = run({ ...base, vignette: 100 }), offPx = run({ ...base, vignette: 0 });
+    const px = run({ ...base, vignette: 100 }), offPx = run({ ...base, vignette: 0 }), negPx = run({ ...base, vignette: -100 });
     const at = (a: Uint8Array, x: number, y: number) => a[(y * ow + x) * 4 + 1];
     const pts: Record<string, [number, number]> = { tl: [1, 1], tr: [ow - 2, 1], bl: [1, oh - 2], br: [ow - 2, oh - 2], centre: [ow >> 1, oh >> 1], midTop: [ow >> 1, 1] };
-    out.engine = Object.fromEntries(Object.entries(pts).map(([k, [x, y]]) => [k, { on: at(px, x, y), off: at(offPx, x, y) }]));
+    out.engine = Object.fromEntries(Object.entries(pts).map(([k, [x, y]]) => [k, { on: at(px, x, y), off: at(offPx, x, y), negative: at(negPx, x, y) }]));
     out.glError = eng.gpu.gl.getError();
   } else if (new URLSearchParams(location.search).has('exportdialog')) {
     // The Export dialog, for screenshots: ?exportdialog=<stored settings JSON>&theme=<mid|light|dark>.

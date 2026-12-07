@@ -242,7 +242,7 @@ Template:
 - Licence: GPL-3.0-or-later
 - Copyright: Copyright (c) 2004-2010 Gabor Horvath <hgabor@rawtherapee.com>
 - Ported to: `src/engine/vignette.ts` (reference), `src/engine/shaders/stages/lens.glsl`; `tools/vignette-reference/generate.sh` builds the upstream functions unmodified for the test fixture
-- Changes: translated from C++ to TypeScript and GLSL. Roundness at RawTherapee's default 50 and the darkening branch only (the super-ellipse and circle branches and the fade-out outside the crop box are not ported). Feather at RawTherapee's default 50. Applied to scene-linear working RGB before the film, fitted to the crop through the inverse of the frame map. Slider: Amount 0-100 is strength 0-3 EV
+- Changes: translated from C++ to TypeScript and GLSL. Roundness at RawTherapee's default 50, with both the darkening and brightening branches (the super-ellipse and circle branches and the fade-out outside the crop box are not ported). Feather at RawTherapee's default 50. Applied to scene-linear working RGB before the film, fitted to the crop through the inverse of the frame map. Slider: Amount -100 to 100 is strength -3 to 3 EV (RawTherapee's range is -6 to 6), negative brightening the corners
 
 ### Color equalizer, from darktable
 - Upstream: https://github.com/darktable-org/darktable, `src/iop/colorequal.c`, `src/common/darktable_ucs_22_helpers.h` (gamut_map_HSB), `src/common/math.h` (scharr_gradient) and `src/iop/choleski.h` (pseudo_solve), commit 20891f6c6fa7be995e5bf9dff9d1ee5062051773 (release 5.6.2)
