@@ -30,6 +30,7 @@
 // them (least squares against the target), and Oli's strength of 1.2 on top (2026-12-09).
 import { CENTERS_OPS, SMOOTHING, bandFactors } from './toneequalizer';
 import { LOG_GAMMAS, localLaplacian, type Plane } from './locallaplacian';
+import type { ToneAnalysis } from './adaptivetone';
 
 /** The map's long edge, in pixels: the base is made at this size and upsampled by its guide. */
 export const SHADOW_MAP_LONG = 768;
@@ -61,6 +62,12 @@ export const SHADOW_STRENGTH = 1.2;
 export const SHADOW_SLIDER: readonly [number, number][] = [[0, 0], [25, 0.386], [50, 0.637], [75, 0.84], [100, 1]].map(([s, m]) => [s, m * SHADOW_STRENGTH] as [number, number]);
 /** log2(0.18): the map stores stops relative to grey. */
 export const SHADOW_GREY = Math.log2(0.18);
+
+/** Band i's level, stops re grey (shadowBandLift's mapping: ev = level + log2(0.18) - 1.57). */
+export const bandLevel = (i: number) => i - 8 - SHADOW_GREY - SHADOW_BOOST_EV;
+
+/** The photo's white, stops re grey, from analyzeTone (the tone equalizer's boosted RGB norm). */
+export const photoWhite = (analysis: ToneAnalysis) => analysis[3] - Math.log2(0.18 * Math.sqrt(3) * 2 ** SHADOW_BOOST_EV);
 
 export function shadowScale(shadows: number): number {
   const s = Math.max(0, Math.min(100, shadows));

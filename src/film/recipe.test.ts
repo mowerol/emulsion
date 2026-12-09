@@ -25,9 +25,19 @@ it('keeps a saved adaptive Blacks edit and moves Blacks to RawTherapee processin
   expect(cleared.toneVersions?.blacks).toBe(3);
   expect(withSlider(cleared, 'blacks', -60).toneVersions?.blacks).toBe(3);
   expect(normalizeRecipe(JSON.parse(JSON.stringify({ ...cleared, blacks: -60 })))!.toneVersions?.blacks).toBe(3);
-  // Processing 3 exists for Shadows and Highlights (the local stage) and Blacks, not for Whites.
+  // Processing 3 exists for Shadows, Highlights and Whites (the local stage) and Blacks.
   expect(normalizeRecipe({ shadows: 20, toneVersions: { shadows: 3 } })!.toneVersions).toEqual({ shadows: 3 });
-  expect(normalizeRecipe({ highlights: 20, toneVersions: { highlights: 3, whites: 3 } })!.toneVersions).toEqual({ highlights: 3 });
+  expect(normalizeRecipe({ highlights: 20, toneVersions: { highlights: 3, whites: 3 } })!.toneVersions).toEqual({ highlights: 3, whites: 3 });
+});
+
+it('keeps a saved Whites processing 2 edit and moves to processing 3 once cleared', () => {
+  expect(defaultRecipe().toneVersions?.whites).toBe(3);
+  const old = normalizeRecipe({ whites: 40, toneVersions: { whites: 2 } })!;
+  expect(old.toneVersions).toEqual({ whites: 2 });
+  expect(withSlider(old, 'whites', -30).toneVersions?.whites).toBe(2);
+  const cleared = withSlider(old, 'whites', 0);
+  expect(withSlider(cleared, 'whites', -30).toneVersions?.whites).toBe(3);
+  expect(normalizeRecipe(JSON.parse(JSON.stringify({ ...cleared, whites: -30 })))!.toneVersions?.whites).toBe(3);
 });
 
 it('keeps a saved Highlights processing 2 edit and moves to processing 3 once cleared', () => {

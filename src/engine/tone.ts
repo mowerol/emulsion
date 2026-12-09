@@ -114,7 +114,7 @@ export function toneCurveFor(whites: number, blacks: number, character = 0): Sig
   return sigmoidCurve({ ...NEUTRAL, contrast: NEUTRAL.contrast * (1 + 0.18 * Math.max(-100, Math.min(100, character)) / 100), whiteTarget: whiteTargetFor(whites), blackTarget: blackTargetFor(blacks) });
 }
 
-const NEUTRAL_CURVE = sigmoidCurve(NEUTRAL);
+export const NEUTRAL_CURVE = sigmoidCurve(NEUTRAL);
 
 /** Scene-linear value to display-encoded value through the neutral curve. */
 export const toneForward = (x: number): number => srgbOetf(sigmoid(x, NEUTRAL_CURVE));

@@ -144,6 +144,8 @@ export function developUniforms(recipe: Recipe | null, ctx: RenderContext): Unif
     // their shared instance's band factors, which the engine refits to the photo's analysis.
     uShadowLift: 0,
     uHighlightPull: 0,
+    // Whites processing 3 (whitellf.ts): its amount, -1 to 1, on the same instance.
+    uLocalWhites: 0,
     uLocalToneF0: [0, 0, 0, 0],
     uLocalToneF1: [0, 0, 0, 0],
     // The tone equalizer atlas's layout (engine toneEqualizerMap): no local tone base by default.
@@ -186,6 +188,8 @@ export function developUniforms(recipe: Recipe | null, ctx: RenderContext): Unif
   // Highlights processing 3 pulls down through the local stage (highlightllf.ts); its positive values
   // keep processing 2's curve.
   const highlights3 = highlightsVersion === 3 ? Math.min(recipe.highlights, 0) : 0;
+  // Whites processing 3, both signs, on the same local stage (whitellf.ts).
+  const whites3 = recipe.toneVersions?.whites === 3 ? recipe.whites : 0;
   const teq = legacyHighlights ? bandFactors(bandGains(recipe.highlights)) : [0, 0, 0, 0, 0, 0, 0, 0];
   const cb = colorBalanceParams(recipe.contrast, recipe.vibrance, recipe.saturation, legacyShadowValue(recipe.shadows, recipe.toneVersions));
   // A custom look's hidden settings, scaled by its Amount.
@@ -204,7 +208,7 @@ export function developUniforms(recipe: Recipe | null, ctx: RenderContext): Unif
   };
   const toneOn = tone.shadows !== 0 || tone.highlights !== 0 || tone.whites !== 0 || tone.blacks < 0;
   const transform = adaptiveToneTransform(DEFAULT_TONE_ANALYSIS, tone);
-  const legacyWhites = recipe.toneVersions?.whites === 2 ? 0 : recipe.whites;
+  const legacyWhites = recipe.toneVersions?.whites === 2 || recipe.toneVersions?.whites === 3 ? 0 : recipe.whites;
   // Blacks: missing = legacy (exposure black level / sigmoid target), 2 = adaptive, 3 = RawTherapee on the print.
   const legacyBlacks = recipe.toneVersions?.blacks === 2 || recipe.toneVersions?.blacks === 3 ? 0 : recipe.blacks;
   const toeLift = recipe.toneVersions?.blacks === 2 ? adaptiveBlackLift(recipe.blacks) : 0;
@@ -223,12 +227,13 @@ export function developUniforms(recipe: Recipe | null, ctx: RenderContext): Unif
     uCompare: 0,
     uExposure: recipe.exposure,
     uCurveOn: isIdentity(recipe.curve) && (isIdentity(profile?.curve ?? null) || recipe.lookAmount === 0) ? 0 : 1,
-    uTeqOn: legacyHighlights || toneOn || shadowLift > 0 || highlights3 < 0 ? 1 : 0,
+    uTeqOn: legacyHighlights || toneOn || shadowLift > 0 || highlights3 < 0 || whites3 !== 0 ? 1 : 0,
     uTeqLegacy: legacyHighlights ? 1 : 0,
     uToneOn: toneOn ? 1 : 0,
     uShadowLift: shadowLift,
     uHighlightPull: highlights3 < 0 ? -highlights3 / 100 : 0,
-    ...(() => { const f = localToneFactors(shadowLift * 100, highlights3, DEFAULT_TONE_ANALYSIS); return { uLocalToneF0: f.slice(0, 4), uLocalToneF1: f.slice(4, 8) }; })(),
+    uLocalWhites: whites3 / 100,
+    ...(() => { const f = localToneFactors(shadowLift * 100, highlights3, DEFAULT_TONE_ANALYSIS, whites3); return { uLocalToneF0: f.slice(0, 4), uLocalToneF1: f.slice(4, 8) }; })(),
     uToneControls: [tone.shadows, tone.highlights, tone.blacks, tone.whites],
     uToneCurve: transform.curve,
     uToneBlack: transform.black,

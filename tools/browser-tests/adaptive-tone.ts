@@ -9,6 +9,7 @@ import { blackToeLift, toneForward, toneProfileRgb, SIGMOID_GREY } from '../../s
 import { blacksPrint } from '../../src/engine/blacks';
 import { shadowFactors, shadowLevel, shadowLiftRgb, shadowMapSize } from '../../src/engine/shadowllf';
 import { HIGHLIGHT_WIDE, localToneFactors } from '../../src/engine/highlightllf';
+import { localToneRgb } from '../../src/engine/whitellf';
 import { DEFAULT_FUJI_SIM, fujiLookSettings, fujiSimulations, withFujiLook, fujiOf } from '../../src/film/fujilooks';
 import { FUJI_NEUTRAL } from '../../src/film/fujirecipe';
 import { recipeLookFile } from '../../src/film/looks';
@@ -36,8 +37,8 @@ async function main() {
     sources.push(result);
     return result;
   };
-  // Blacks, Shadows and Highlights processing 2 (adaptive) are what this check covers; processing 3 of each is checked below.
-  const base = { ...defaultRecipe('neutral'), captureSharpening: 0, sharpen: 0, toneVersions: { ...defaultRecipe('neutral').toneVersions, blacks: 2 as const, shadows: 2 as const, highlights: 2 as const } };
+  // Blacks, Shadows, Highlights and Whites processing 2 (adaptive) are what this check covers; processing 3 of each is checked below.
+  const base = { ...defaultRecipe('neutral'), captureSharpening: 0, sharpen: 0, toneVersions: { ...defaultRecipe('neutral').toneVersions, blacks: 2 as const, shadows: 2 as const, highlights: 2 as const, whites: 2 as const } };
   const a = source(), large = source(4);
   const read = (s: Source, r: Recipe, w = W, h = H) => engine.readPixels(s, r, w, h, 7);
   const same = (a: ArrayLike<number>, b: ArrayLike<number>, tolerance = 0) => Array.from(a).every((v, i) => Math.abs(v - b[i]) <= tolerance);
@@ -192,6 +193,44 @@ async function main() {
     const h3built = lane().adaptiveTone.analyses;
     for (let i = 0; i < 8; i++) read(a, { ...h3r, highlights: -i * 12 });
     assert(lane().adaptiveTone.analyses === h3built, 'A Highlights 3 drag repeated image analysis');
+    // Whites processing 3: both signs against whitellf.ts (the photo's analysis, the same guide), alone,
+    // after Highlights and with Shadows; the tones below grey left alone; the slider linear; export,
+    // zoom and sidecar agreement; a drag reuses the analysis.
+    const w3 = { ...base, toneVersions: { ...base.toneVersions, shadows: 3 as const, highlights: 3 as const, whites: 3 as const } };
+    for (const [shadows, highlights, whites] of [[0, 0, 100], [0, 0, -100], [0, 0, 45], [0, -60, 70], [50, -40, -80]]) {
+      const pixels = read(a, { ...w3, shadows, highlights, whites });
+      const analysis: ToneAnalysis = lane().adaptiveTone.made.analysis;
+      const guideAt = guideRead();
+      for (let band = 0; band < 16; band++) {
+        const y = 2 ** (-10 + band * 0.8), u = (band * 16 + 8.5) / W;
+        const [ga, gb] = guideAt(u), q = shadowLevel([y, y, y]);
+        const [o] = localToneRgb([y, y, y], ga * q + gb, localToneFactors(shadows, highlights, analysis, whites), whites);
+        const expected = Math.min(255, Math.round(toneForward(o) * 255));
+        assert(Math.abs(sample(pixels, band) - expected) <= 2, `Whites 3 at ${whites} (Shadows ${shadows}, Highlights ${highlights}): GPU/reference mismatch in band ${band}: ${sample(pixels, band)} vs ${expected}`);
+      }
+    }
+    const w3up = read(a, { ...w3, whites: 100 }), w3down = read(a, { ...w3, whites: -100 });
+    const w3half = read(a, { ...w3, whites: 50 }), w3halfDown = read(a, { ...w3, whites: -50 });
+    assert(sample(w3up, 13) > sample(neutral, 13) + 5, 'Whites 3 did not raise the top');
+    assert(sample(w3down, 14) < sample(neutral, 14) - 5, 'Whites 3 did not lower the top');
+    for (const px of [w3up, w3down]) assert(Math.abs(sample(px, 6) - sample(neutral, 6)) <= 1, 'Whites 3 moved the shadows');
+    for (const [half, full, band] of [[w3half, w3up, 13], [w3halfDown, w3down, 14]] as const) {
+      const share = (sample(half, band) - sample(neutral, band)) / (sample(full, band) - sample(neutral, band));
+      assert(share > 0.35 && share < 0.65, `Whites 3: 50 did ${Math.round(share * 100)}% of 100`);
+    }
+    const w3r = { ...w3, shadows: 40, highlights: -50, whites: 60 };
+    const w3edited = read(source(3), w3r);
+    const w3export = read(large, w3r);
+    for (let band = 0; band < 16; band++) assert(Math.abs(sample(w3export, band) - sample(w3edited, band)) <= 2, `Whites 3: preview/export drift in band ${band}: ${sample(w3export, band)} vs ${sample(w3edited, band)}`);
+    const w3zoomRef = engine.readPixels(large, w3r, 128, 64, 7, false, s3view);
+    const w3zoom = engine.readPixels(large, w3r, 128, 64, 7, false, s3view, undefined, a);
+    assert(same(w3zoomRef, w3zoom, 2), 'Zoom changed Whites 3');
+    assert(same(read(a, w3r), read(a, normalizeRecipe(JSON.parse(JSON.stringify(w3r)))!)), 'Sidecar round-trip changed Whites 3');
+    // A saved processing 2 Whites edit still renders through processing 2 (checked exactly above).
+    assert(!same(read(a, { ...w3, whites: 60 }), read(a, { ...w3, whites: 60, toneVersions: { ...w3.toneVersions, whites: 2 as const } }), 2), 'Whites 2 and 3 rendered alike');
+    const w3built = lane().adaptiveTone.analyses;
+    for (let i = 0; i < 8; i++) read(a, { ...w3r, whites: 100 - i * 25 });
+    assert(lane().adaptiveTone.analyses === w3built, 'A Whites 3 drag repeated image analysis');
     const saved = normalizeRecipe(JSON.parse(JSON.stringify(r)))!;
     assert(same(edited, read(a, saved)), 'Sidecar round-trip changed adaptive pixels');
     const shadowRecipe = { ...base, shadows: 75 };
@@ -249,7 +288,7 @@ async function main() {
       grid.append(title, canvas);
     }
     document.getElementById('root')!.append(grid);
-    document.body.dataset.result = 'PASS: neutral zero, adaptive GPU/reference, Shadows 3 and Highlights 3 GPU/reference and round trips, stronger shadows/highlights, cached analysis, saved legacy/new edits and looks, normalized legacy +400, zoom and 8/16-bit export agreement, Classic Chrome/Classic Negative Fuji recipes with WB shift and camera Highlight/Shadow';
+    document.body.dataset.result = 'PASS: neutral zero, adaptive GPU/reference, Shadows 3, Highlights 3 and Whites 3 GPU/reference and round trips, stronger shadows/highlights, cached analysis, saved legacy/new edits and looks, normalized legacy +400, zoom and 8/16-bit export agreement, Classic Chrome/Classic Negative Fuji recipes with WB shift and camera Highlight/Shadow';
   } finally { sources.forEach(s => engine.release(s)); engine.dispose(); }
 }
 main().catch(e => document.body.dataset.result = `FAIL: ${String(e)}`);

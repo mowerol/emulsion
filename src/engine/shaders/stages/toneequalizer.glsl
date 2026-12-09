@@ -13,9 +13,9 @@
 // edge-aware brightness map, for the Shadows and Highlights sliders.
 // Adaptive negative Blacks is Emulsion endpoint policy; positive Blacks stays in tone.glsl's
 // darktable sigmoid. No custom positive black-floor offset is applied here.
-// Shadows and Highlights processing 3 (stageLocalTone): darktable's tone equalizer bands read at a
-// local Laplacian base; sources and deviations are in src/engine/shadowllf.ts and highlightllf.ts,
-// which it mirrors.
+// Shadows, Highlights and Whites processing 3 (stageLocalTone): darktable's tone equalizer bands read
+// at a local Laplacian base; sources and deviations are in src/engine/shadowllf.ts, highlightllf.ts
+// and whitellf.ts, which it mirrors.
 
 // 1 when Shadows or Highlights is set.
 uniform float uTeqOn;
@@ -42,6 +42,8 @@ uniform vec3 uTeqParams;
 // Shadows and Highlights processing 3: their amounts, on above 0 (the amounts are in the factors).
 uniform float uShadowLift;
 uniform float uHighlightPull;
+// Whites processing 3: its amount, -1 to 1, on the same instance (whitellf.ts).
+uniform float uLocalWhites;
 // Their shared instance's band factors (highlightllf.ts localToneFactors).
 uniform vec4 uLocalToneF0;
 uniform vec4 uLocalToneF1;
@@ -121,6 +123,20 @@ float localBandLift(float b) {
   return log2(clamp(r, 0.125, 8.0));
 }
 
+// Raising Whites keeps colour (whitellf.ts whiteKeepColour): each channel keeps its ratio to the
+// pixel's luminance in the neutral print, handing back to the print's own roll-off as the brightest
+// channel nears white (display 0.85 to 1, linear).
+vec3 whiteKeepColour(vec3 x, vec3 lifted, float b) {
+  const vec3 Y = vec3(0.2627, 0.6780, 0.0593);
+  float y = max(dot(x, Y), 1e-6), y1 = dot(lifted, Y);
+  if (y1 <= y) return lifted;
+  float k = sigmoid(y1, uSigN, 1.0) / max(sigmoid(y, uSigN, 1.0), 1e-12);
+  vec3 t = k * vec3(sigmoid(max(x.r, 0.0), uSigN, 1.0), sigmoid(max(x.g, 0.0), uSigN, 1.0), sigmoid(max(x.b, 0.0), uSigN, 1.0));
+  float w = smoothstep(-1.0, 0.0, b) * (1.0 - smoothstep(0.85, 1.0, max(t.r, max(t.g, t.b))));
+  vec3 kept = vec3(sigmoidInverse(t.r, uSigN, 1.0), sigmoidInverse(t.g, uSigN, 1.0), sigmoidInverse(t.b, uSigN, 1.0));
+  return mix(lifted, kept, w);
+}
+
 // Shadows and Highlights processing 3: the band change at the pixel's base (its guide from the map;
 // the pixel's own level without one), as one multiplier on the sRGB-encoded channels (shadowllf.ts
 // shadowLiftRgb).
@@ -130,13 +146,14 @@ vec3 stageLocalTone(vec3 x, vec2 uv) {
   float b = ab.x * q + ab.y;
   float v = exp2(b + SHADOW_GREY);
   float ratio = srgbOetf(vec3(v * exp2(localBandLift(b)))).r / max(srgbOetf(vec3(v)).r, 1e-12);
-  return max(srgbEotf(srgbOetf(max(x, vec3(0.0))) * ratio), vec3(0.0));
+  vec3 lifted = max(srgbEotf(srgbOetf(max(x, vec3(0.0))) * ratio), vec3(0.0));
+  return uLocalWhites > 0.0 ? whiteKeepColour(x, lifted, b) : lifted;
 }
 
 vec3 stageToneEqualizer(vec3 x, vec2 uv) {
   if (uTeqOn < 0.5) return x;
   float lum = teqGuide(x, uv, 0.0);
-  if (uShadowLift > 0.0 || uHighlightPull > 0.0) x = stageLocalTone(x, uv);
+  if (uShadowLift > 0.0 || uHighlightPull > 0.0 || uLocalWhites != 0.0) x = stageLocalTone(x, uv);
   if (uToneOn < 0.5) return uTeqLegacy > 0.5 ? x * teqCorrection(lum, uTeqF0, uTeqF1) : x;
   float gain = uToneOn > 0.5 ? adaptiveToneGain(lum) : 1.0;
   if (uTeqLegacy > 0.5) gain *= teqCorrection(lum, uTeqF0, uTeqF1);
