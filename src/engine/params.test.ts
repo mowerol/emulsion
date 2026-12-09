@@ -12,7 +12,7 @@ const ctx = { width: 1600, height: 1067, seed: 3, inputMode: InputMode.DisplayLi
 
 describe('develop uniforms', () => {
   it('routes broad HDR controls through the adaptive stage and leaves legacy controls independent', () => {
-    for (const key of ['shadows', 'highlights', 'whites'] as const) {
+    for (const key of ['highlights', 'whites'] as const) {
       const r = { ...defaultRecipe('neutral'), [key]: 50 };
       const u = developUniforms(r, ctx);
       expect(u.uToneOn).toBe(1);
@@ -22,6 +22,15 @@ describe('develop uniforms', () => {
       expect(u.uExpBlack).toBe(0);
       expect(u.uSigMag).toBe(1);
     }
+    // Shadows processing 3 lifts through the local stage; its negative values use processing 2's curve.
+    const lift = developUniforms({ ...defaultRecipe('neutral'), shadows: 50 }, ctx);
+    expect([lift.uShadowLift, lift.uTeqOn, lift.uToneOn, (lift.uToneControls as number[])[0]]).toEqual([0.5, 1, 0, 0]);
+    expect(needsPasses(lift).toneEqualizer).toBe(true);
+    expect((lift.uCbP as number[])[20]).toBeCloseTo(1, 6);
+    const darken = developUniforms({ ...defaultRecipe('neutral'), shadows: -50 }, ctx);
+    expect([darken.uShadowLift, darken.uToneOn, (darken.uToneControls as number[])[0]]).toEqual([0, 1, -50]);
+    const v2 = developUniforms({ ...defaultRecipe('neutral'), toneVersions: { shadows: 2 }, shadows: 50 }, ctx);
+    expect([v2.uShadowLift, v2.uToneOn, (v2.uToneControls as number[])[0]]).toEqual([0, 1, 50]);
     const mixed = developUniforms({ ...defaultRecipe(), toneVersions: { shadows: 2 }, shadows: 100, highlights: -50, blacks: -40 }, ctx);
     expect(mixed.uToneOn).toBe(1);
     expect(mixed.uTeqLegacy).toBe(1);

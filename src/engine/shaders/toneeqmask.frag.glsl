@@ -3,7 +3,7 @@
 // Tone equalizer brightness map at quarter resolution, from the same scene light
 // the develop pass sees after exposure (and the masks' exposure), or a masked instance's input. .r: mean brightness, .g: mean of its
 // square, averaged over four taps; later halved and blurred into the filter's
-// local mean and variance.
+// local mean and variance. .b: the mean of Shadows' level (log luminance, shadowllf.ts).
 uniform sampler2D uSrc;
 
 #include "common.glsl"
@@ -24,7 +24,7 @@ vec3 stageDehazed(vec2 uv) {
 }
 
 void main() {
-  vec2 acc = vec2(0.0);
+  vec4 acc = vec4(0.0);
   for (int i = 0; i < 4; i++) {
     vec2 o = vec2((i == 0 || i == 2) ? -1.0 : 1.0, i < 2 ? -1.0 : 1.0);
     vec2 uv = vUv + o * uTexel;
@@ -34,7 +34,7 @@ void main() {
     // earlier masked ones (the engine turns the later ones off, and the photo's for its own map).
     x = stageMaskToneEqualizer(stageToneEqualizer(x, uv), uv);
     float l = teqLuminance(x);
-    acc += vec2(l, l * l);
+    acc += vec4(l, l * l, shadowBrightness(x), 0.0);
   }
-  outColor = vec4(acc * 0.25, 0.0, 1.0);
+  outColor = acc * 0.25;
 }

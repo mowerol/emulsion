@@ -66,6 +66,8 @@ import { CatalogBackupDialog, promptBackup } from '../../src/ui/CatalogBackupDia
 import { setBackupSettings } from '../../src/library/catalogbackup';
 import { startLookEdit, useApp } from '../../src/library/store';
 import { bandFactors, bandGains, correction, luminance, toneEqualize } from '../../src/engine/toneequalizer';
+import { shadowBase, shadowFactors, shadowGuide, shadowLevel, shadowLiftRgb } from '../../src/engine/shadowllf';
+import { ShadowMap } from '../../src/engine/shadowmap';
 import denoiseFixture from '../../src/engine/fixtures/denoiseprofile-reference.json';
 import { denoiseSetup, denoiseWavelets, domainMatrices } from '../../src/engine/denoiseprofile';
 import { ProfiledDenoiser, tilesFor } from '../../src/engine/denoisegpu';
@@ -1109,7 +1111,8 @@ function probeMapCache() {
 /** Tone equalizer: per pixel, and edge-aware with a known local mean and mean square. */
 function probeToneEqualizer(eng: Engine) {
   const gl = eng.gpu.gl;
-  const recipe = { ...defaultRecipe('portra400'), shadows: 80, highlights: -60 };
+  // The legacy band path: Highlights saved before adaptive processing (no toneVersions).
+  const recipe = { ...defaultRecipe('portra400'), toneVersions: undefined, shadows: 0, highlights: -60 };
   const u = developUniforms(recipe, stageCtx);
   const f = bandFactors(bandGains(recipe.highlights));
   const perPixel = probeStage(eng, ['stages/toneequalizer.glsl'], 'stageToneEqualizer(c, vec2(0.5))', COLOURS, {
@@ -1130,7 +1133,66 @@ function probeToneEqualizer(eng: Engine) {
     local: { uniforms: { ...u, uTeqLocal: 1, uTeqTex: 4 }, ref: (c: Vec3) => toneEqualize(c, mean, meanSq, f) },
   });
   gl.deleteTexture(tex);
-  return { perPixel, local };
+  // Shadows alone (shadowllf.ts): per pixel (no map: the pixel's own level is its base) and with a
+  // known guide below the tiles, at full and part strength, over dark colours, greys and highlights.
+  const dark: Vec3[] = [[0.002, 0.003, 0.006], [0.01, 0.006, 0.004], [0.03, 0.03, 0.03], [0.0004, 0.0004, 0.0004], [0.18, 0.18, 0.18], [0.004, 0.02, 0.008], ...COLOURS];
+  const lift = (amount: number) => { const f = shadowFactors(amount); return { uTeqOn: 1, uToneOn: 0, uTeqLegacy: 0, uTeqTiles: 1, uShadowLift: amount / 100, uShadowF0: f.slice(0, 4), uShadowF1: f.slice(4, 8) }; };
+  const flatRef = (amount: number) => (c: Vec3) => shadowLiftRgb(c, shadowLevel(c), shadowFactors(amount));
+  const shadowsPerPixel = probeStage(eng, ['stages/toneequalizer.glsl'], 'stageToneEqualizer(c, vec2(0.5))', dark, {
+    full: { uniforms: { ...lift(100), uTeqLocal: 0, uTeqAtlas: [1, 1, 0, 0] }, ref: flatRef(100) },
+    part: { uniforms: { ...lift(35), uTeqLocal: 0, uTeqAtlas: [1, 1, 0, 0] }, ref: flatRef(35) },
+  });
+  // A 1 x 2 atlas: the tile, then the guide's one pixel (a, b).
+  const ga = 0.3, gb = -3.2;
+  const tex2 = gl.createTexture()!;
+  gl.activeTexture(gl.TEXTURE4);
+  gl.bindTexture(gl.TEXTURE_2D, tex2);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, 1, 2, 0, gl.RGBA, gl.FLOAT, new Float32Array([0.05, 0.004, 0, 0, ga, gb, 0, 1]));
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  gl.activeTexture(gl.TEXTURE0);
+  const shadowsLocal = probeStage(eng, ['stages/toneequalizer.glsl'], 'stageToneEqualizer(c, vec2(0.5))', dark, {
+    local: { uniforms: { ...lift(100), uTeqLocal: 1, uTeqTex: 4, uTeqAtlas: [1, 0.5, 1, 0.5] }, ref: (c: Vec3) => shadowLiftRgb(c, ga * shadowLevel(c) + gb, shadowFactors(100)) },
+  });
+  gl.deleteTexture(tex2);
+  const shadowsMap = probeShadowMap(eng);
+  return { perPixel, local, shadowsPerPixel, shadowsLocal, shadowsMap };
+}
+
+/** Shadows' base on the GPU (shadowmap.ts) against shadowBase and shadowGuide, on a synthetic map:
+ *  the base each guide gives at the map's own levels, in stops. */
+function probeShadowMap(eng: Engine) {
+  const g = eng.gpu, gl = g.gl, w = 160, h = 96;
+  // A dark building with lit windows against a bright sky, a gradient and fine texture.
+  const q = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const building = x < 90 && y > 20;
+    const windows = building && x % 9 < 4 && y % 11 < 5;
+    q[y * w + x] = building ? (windows ? -2.5 : -5.5) + 0.15 * Math.sin(x * 1.7 + y * 0.9) : 1.5 + y * 0.01 - x * 0.005;
+  }
+  const rgba = new Float32Array(w * h * 4);
+  q.forEach((v, i) => { rgba[4 * i + 2] = v; });
+  g.scratch();
+  const levels = g.target(w, h, true, true);
+  gl.bindTexture(gl.TEXTURE_2D, levels.tex);
+  gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, w, h, gl.RGBA, gl.FLOAT, rgba);
+  const t0 = performance.now();
+  const guide = new ShadowMap(g).build(levels);
+  const out = new Float32Array(w * h * 4);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, guide.fbo);
+  gl.readPixels(0, 0, w, h, gl.RGBA, gl.FLOAT, out);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  const ms = performance.now() - t0;
+  const base = shadowBase(q, w, h), [ra, rb] = shadowGuide(q, base, w, h);
+  let worst = 0, at = -1, worstBase = 0;
+  for (let i = 0; i < w * h; i++) {
+    const e = Math.abs(out[4 * i] * q[i] + out[4 * i + 1] - (ra[i] * q[i] + rb[i]));
+    if (e > worst) { worst = e; at = i; }
+    worstBase = Math.max(worstBase, Math.abs(ra[i] * q[i] + rb[i] - base[i]));
+  }
+  g.free(levels);
+  const p = (i: number) => [i % w, Math.floor(i / w)];
+  return { worstAbsoluteError: worst, at: p(at), gpu: out[4 * at] * q[at] + out[4 * at + 1], ref: ra[at] * q[at] + rb[at], guideVsBase: worstBase, ms, glError: gl.getError() };
 }
 
 const W = 1200, H = 800;
@@ -1521,6 +1583,11 @@ try {
   } else if (new URLSearchParams(location.search).has('greymix')) {
     const eng = new Engine(view);
     out.greyMix = probeGreyMix(eng);
+    out.glError = eng.gpu.gl.getError();
+  } else if (new URLSearchParams(location.search).has('teq')) {
+    // ?teq: the tone equalizer stage alone, with Shadows processing 3.
+    const eng = new Engine(view);
+    out.toneEqualizer = probeToneEqualizer(eng);
     out.glError = eng.gpu.gl.getError();
   } else if (new URLSearchParams(location.search).has('tone')) {
     const eng = new Engine(view);

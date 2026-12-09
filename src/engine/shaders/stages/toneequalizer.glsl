@@ -13,6 +13,8 @@
 // edge-aware brightness map, for the Shadows and Highlights sliders.
 // Adaptive negative Blacks is Emulsion endpoint policy; positive Blacks stays in tone.glsl's
 // darktable sigmoid. No custom positive black-floor offset is applied here.
+// Shadows processing 3 (stageShadowLift): darktable's tone equalizer bands read at a local
+// Laplacian base; its sources and deviations are in src/engine/shadowllf.ts, which it mirrors.
 
 // 1 when Shadows or Highlights is set.
 uniform float uTeqOn;
@@ -24,16 +26,26 @@ uniform vec4 uToneCurve[32];
 // 1 to use the blurred map (edge-aware); 0 for a plain per-pixel correction.
 uniform float uTeqLocal;
 // Blurred maps: .r mean brightness, .g mean of brightness squared. An atlas of uTeqTiles maps
-// side by side: tile 0 the photo's instance, then the masked instances' (masks.glsl).
+// side by side: tile 0 the photo's instance, then the masked instances' (masks.glsl). Below them,
+// Shadows' base guide (.rg: a, b; shadowmap.ts). uTeqAtlas: the tiles' width and height, then the
+// gain map's, as fractions of the atlas.
 uniform sampler2D uTeqTex;
 uniform float uTeqTiles;
+uniform vec4 uTeqAtlas;
 // Weights of the 8 band Gaussians.
 uniform vec4 uTeqF0;
 uniform vec4 uTeqF1;
 // x: exposure boost, y: feathering, z: 2 sigma^2 of the band Gaussians
 uniform vec3 uTeqParams;
 
+// Shadows processing 3: on above 0 (the amount is in the band factors below).
+uniform float uShadowLift;
+// The band factors for the amount (shadowllf.ts shadowFactors).
+uniform vec4 uShadowF0;
+uniform vec4 uShadowF1;
+
 const float TEQ_MIN_FLOAT = 1.52587890625e-05; // 2^-16
+const float SHADOW_GREY = -2.473931188332412; // log2(0.18)
 
 // Brightness map value: euclidean RGB norm with the exposure boost.
 float teqLuminance(vec3 x) { return max(uTeqParams.x * length(x), TEQ_MIN_FLOAT); }
@@ -49,13 +61,26 @@ float teqCorrection(float lum, vec4 f0, vec4 f1) {
   return clamp(r, 0.25, 4.0);
 }
 
+// The blurred map of atlas tile `tile` at uv.
+vec4 teqMapAt(vec2 uv, float tile) {
+  float tiles = max(uTeqTiles, 1.0);
+  vec2 size = vec2(textureSize(uTeqTex, 0)) * uTeqAtlas.xy;
+  vec2 inset = 0.5 * vec2(tiles, 1.0) / size;
+  return texture(uTeqTex, vec2((tile + clamp(uv.x, inset.x, 1.0 - inset.x)) / tiles * uTeqAtlas.x, clamp(uv.y, inset.y, 1.0 - inset.y) * uTeqAtlas.y));
+}
+
+// Shadows' base guide at uv: the guided filter's (a, b), read bilinearly (shadowllf.ts shadowGuide).
+vec2 shadowGuideAt(vec2 uv) {
+  vec2 inset = 0.5 / (vec2(textureSize(uTeqTex, 0)) * uTeqAtlas.zw);
+  vec2 t = clamp(uv, inset, 1.0 - inset);
+  return texture(uTeqTex, vec2(t.x * uTeqAtlas.z, uTeqAtlas.y + t.y * uTeqAtlas.w)).rg;
+}
+
 // The instance's gain for x at uv, its map in atlas tile `tile` (EIGF, then the bands).
 float teqGuide(vec3 x, vec2 uv, float tile) {
   float lum = teqLuminance(x);
   if (uTeqLocal > 0.5) {
-    float tiles = max(uTeqTiles, 1.0);
-    float inset = 0.5 * tiles / float(textureSize(uTeqTex, 0).x);
-    vec2 m = texture(uTeqTex, vec2((tile + clamp(uv.x, inset, 1.0 - inset)) / tiles, uv.y)).rg;
+    vec2 m = teqMapAt(uv, tile).rg;
     float avg = m.x;
     float nv = max(m.y - avg * avg, 0.0) / max(avg * lum, 1e-6);
     float a = nv / (nv + uTeqParams.y);
@@ -76,10 +101,40 @@ float adaptiveToneGain(float lum) {
   return exp2(mix(a, b, p - float(i)));
 }
 
+// Luminance (Rec.2020 Y) in stops re grey: the brightness the Shadows base is made of.
+float shadowBrightness(vec3 x) {
+  return log2(max(dot(x, vec3(0.2627, 0.6780, 0.0593)), TEQ_MIN_FLOAT)) - SHADOW_GREY;
+}
+
+// darktable's band curve (its Gaussians and factors) at base level b (stops re grey), as a lift in
+// stops, within +-3 EV (shadowllf.ts shadowBandLift).
+float shadowBandLift(float b) {
+  float ev = clamp(b + SHADOW_GREY - 1.57, -8.0, 0.0);
+  float r = 0.0;
+  for (int i = 0; i < 8; i++) {
+    float c = (-56.0 + 8.0 * float(i)) / 7.0;
+    float f = i < 4 ? uShadowF0[i] : uShadowF1[i - 4];
+    r += exp(-(ev - c) * (ev - c) / 4.0) * f;
+  }
+  return log2(clamp(r, 0.125, 8.0));
+}
+
+// Shadows processing 3: the band lift at the pixel's base (its guide from the map; the pixel's own
+// level without one), as one multiplier on the sRGB-encoded channels (shadowllf.ts shadowLiftRgb).
+vec3 stageShadowLift(vec3 x, vec2 uv) {
+  float q = shadowBrightness(x);
+  vec2 ab = uTeqLocal > 0.5 && uTeqAtlas.w > 0.0 ? shadowGuideAt(uv) : vec2(1.0, 0.0);
+  float b = ab.x * q + ab.y;
+  float v = exp2(b + SHADOW_GREY);
+  float ratio = srgbOetf(vec3(v * exp2(shadowBandLift(b)))).r / max(srgbOetf(vec3(v)).r, 1e-12);
+  return max(srgbEotf(srgbOetf(max(x, vec3(0.0))) * ratio), vec3(0.0));
+}
+
 vec3 stageToneEqualizer(vec3 x, vec2 uv) {
   if (uTeqOn < 0.5) return x;
   float lum = teqGuide(x, uv, 0.0);
-  if (uToneOn < 0.5) return x * teqCorrection(lum, uTeqF0, uTeqF1);
+  if (uShadowLift > 0.0) x = stageShadowLift(x, uv);
+  if (uToneOn < 0.5) return uTeqLegacy > 0.5 ? x * teqCorrection(lum, uTeqF0, uTeqF1) : x;
   float gain = uToneOn > 0.5 ? adaptiveToneGain(lum) : 1.0;
   if (uTeqLegacy > 0.5) gain *= teqCorrection(lum, uTeqF0, uTeqF1);
   x = max(x * gain, vec3(0.0));

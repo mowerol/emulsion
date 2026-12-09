@@ -38,7 +38,9 @@ describe('Colour Grading', () => {
       expect(restored).toEqual(recipe);
       expect(gradeValue(restored, 'shadows_Y')).toBe(shadows / 100);
       expect((developUniforms(restored, ctx).uCbP as number[])[20]).toBeCloseTo(1, 6);
-      expect((developUniforms(restored, ctx).uToneControls as number[])[0]).toBe(shadows);
+      // Shadows processing 3: a lift for positive values, processing 2's curve for negative ones.
+      expect((developUniforms(restored, ctx).uToneControls as number[])[0]).toBe(Math.min(shadows, 0));
+      expect(developUniforms(restored, ctx).uShadowLift).toBe(Math.max(shadows, 0) / 100);
     }
     expect(normalizeRecipe({ shadows: 900 })!.shadows).toBe(100);
     expect(normalizeRecipe({ shadows: -900 })!.shadows).toBe(-100);

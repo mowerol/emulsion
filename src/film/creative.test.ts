@@ -59,6 +59,15 @@ describe('creative profiles', () => {
     expect(developUniforms(reopened, ctx).uCbP).toEqual(developUniforms(r, ctx).uCbP);
     expect(developUniforms(reopened, ctx).uToneControls).toEqual(developUniforms(r, ctx).uToneControls);
     expect(colourAtRest(reopened)).toBe(false);
+    // Shadows processing 3 travels with the look, and is applied by the look as a lift.
+    expect(saved.adaptiveShadowsVersion).toBe(3);
+    expect(reopened.toneVersions?.shadows).toBe(3);
+    expect(scaledSettings(saved, 0.5).adaptiveShadowsVersion).toBe(3);
+    expect(developUniforms(reopened, ctx).uShadowLift).toBe(1);
+    // A look saved with processing 2 keeps it.
+    const old = normalizeSettings({ colorBalance: null, curve: null, lut: null, adaptiveShadows: 60 })!;
+    expect(old.adaptiveShadowsVersion).toBeUndefined();
+    expect(recipeFromSettings(defaultRecipe(), old).toneVersions?.shadows).toBe(2);
     expect(normalizeSettings({ colorBalance: { shadows_Y: 99 } })!.colorBalance?.shadows_Y).toBe(4);
   });
 

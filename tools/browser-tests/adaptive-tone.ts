@@ -7,6 +7,7 @@ import { adaptiveToneTransform, adaptiveToneGain, adaptiveBlackLift, adaptiveBla
 import { EXPOSURE_BOOST, eigf } from '../../src/engine/toneequalizer';
 import { blackToeLift, toneForward, toneProfileRgb, SIGMOID_GREY } from '../../src/engine/tone';
 import { blacksPrint } from '../../src/engine/blacks';
+import { shadowFactors, shadowLevel, shadowLiftRgb, shadowMapSize } from '../../src/engine/shadowllf';
 import { DEFAULT_FUJI_SIM, fujiLookSettings, fujiSimulations, withFujiLook, fujiOf } from '../../src/film/fujilooks';
 import { FUJI_NEUTRAL } from '../../src/film/fujirecipe';
 import { recipeLookFile } from '../../src/film/looks';
@@ -34,8 +35,8 @@ async function main() {
     sources.push(result);
     return result;
   };
-  // Blacks processing 2 (adaptive) is what this check covers; processing 3 is checked below.
-  const base = { ...defaultRecipe('neutral'), captureSharpening: 0, sharpen: 0, toneVersions: { ...defaultRecipe('neutral').toneVersions, blacks: 2 as const } };
+  // Blacks and Shadows processing 2 (adaptive) are what this check covers; processing 3 of each is checked below.
+  const base = { ...defaultRecipe('neutral'), captureSharpening: 0, sharpen: 0, toneVersions: { ...defaultRecipe('neutral').toneVersions, blacks: 2 as const, shadows: 2 as const } };
   const a = source(), large = source(4);
   const read = (s: Source, r: Recipe, w = W, h = H) => engine.readPixels(s, r, w, h, 7);
   const same = (a: ArrayLike<number>, b: ArrayLike<number>, tolerance = 0) => Array.from(a).every((v, i) => Math.abs(v - b[i]) <= tolerance);
@@ -109,6 +110,45 @@ async function main() {
     }
     for (let i = 0; i < 12; i++) read(a, { ...r, shadows: 8 * i, highlights: -i * 7 });
     assert(lane().adaptiveTone.analyses === built, 'A tone slider drag repeated image analysis');
+    // Shadows processing 3: the lift against shadowllf.ts with the base's guide below the atlas's tiles
+    // (the map itself is checked against the reference by the probe's ?teq), part strength, the
+    // tones above grey left alone, export and zoom agreement, sidecar and look round trips.
+    const s3 = { ...base, toneVersions: { ...base.toneVersions, shadows: 3 as const } };
+    for (const shadows of [100, 40]) {
+      const pixels = read(a, { ...s3, shadows });
+      const at3 = (engine as any).chain(a.w, a.h).teqAtlas;
+      const [mw, mh] = shadowMapSize(a.w, a.h);
+      const gmap = new Float32Array(at3.w * at3.h * 4);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, at3.fbo);
+      gl.readPixels(0, 0, at3.w, at3.h, gl.RGBA, gl.FLOAT, gmap);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      const guideAt = (u: number) => {
+        const x = u * mw - 0.5, lo = Math.floor(x), t = x - lo, row = at3.h - mh + Math.floor(mh / 2);
+        const at = (i: number, c: number) => gmap[(row * at3.w + Math.min(mw - 1, Math.max(0, i))) * 4 + c];
+        return [0, 1].map((c) => at(lo, c) + (at(lo + 1, c) - at(lo, c)) * t);
+      };
+      for (let band = 0; band < 16; band++) {
+        const y = 2 ** (-10 + band * 0.8), u = (band * 16 + 8.5) / W;
+        const [ga, gb] = guideAt(u), q = shadowLevel([y, y, y]);
+        const [o] = shadowLiftRgb([y, y, y], ga * q + gb, shadowFactors(shadows));
+        const expected = Math.min(255, Math.round(toneForward(o) * 255));
+        assert(Math.abs(sample(pixels, band) - expected) <= 2, `Shadows 3 at ${shadows}: GPU/reference mismatch in band ${band}: ${sample(pixels, band)} vs ${expected}`);
+      }
+    }
+    const s3lifted = read(a, { ...s3, shadows: 100 });
+    assert(sample(s3lifted, 3) > sample(neutral, 3) + 10, 'Shadows 3 did not lift dark tones');
+    assert(Math.abs(sample(s3lifted, 15) - sample(neutral, 15)) <= 1, 'Shadows 3 moved the brightest tones');
+    const s3r = { ...s3, ...controls };
+    const s3edited = read(a, s3r);
+    const s3export = read(large, s3r);
+    for (let band = 0; band < 16; band++) assert(Math.abs(sample(s3export, band) - sample(s3edited, band)) <= 2, `Shadows 3: preview/export drift in band ${band}`);
+    const s3view = { x: 0.1, y: 0.25, w: 0.2, h: 0.5 };
+    const s3zoomRef = engine.readPixels(large, s3r, 128, 64, 7, false, s3view);
+    const s3zoom = engine.readPixels(large, s3r, 128, 64, 7, false, s3view, undefined, a);
+    assert(same(s3zoomRef, s3zoom, 2), 'Zoom changed Shadows 3');
+    assert(same(s3edited, read(a, normalizeRecipe(JSON.parse(JSON.stringify(s3r)))!)), 'Sidecar round-trip changed Shadows 3');
+    const s3look = normalizeSettings(JSON.parse(JSON.stringify(settingsFromRecipe({ ...s3, shadows: 75 }, null))))!;
+    assert(same(read(a, { ...s3, shadows: 75 }), read(a, recipeFromSettings(s3, s3look))), 'Saving Shadows 3 as a look changed pixels');
     const saved = normalizeRecipe(JSON.parse(JSON.stringify(r)))!;
     assert(same(edited, read(a, saved)), 'Sidecar round-trip changed adaptive pixels');
     const shadowRecipe = { ...base, shadows: 75 };
@@ -166,7 +206,7 @@ async function main() {
       grid.append(title, canvas);
     }
     document.getElementById('root')!.append(grid);
-    document.body.dataset.result = 'PASS: neutral zero, adaptive GPU/reference, stronger shadows/highlights, cached analysis, saved legacy/new edits and looks, normalized legacy +400, zoom and 8/16-bit export agreement, Classic Chrome/Classic Negative Fuji recipes with WB shift and camera Highlight/Shadow';
+    document.body.dataset.result = 'PASS: neutral zero, adaptive GPU/reference, Shadows 3 GPU/reference and round trips, stronger shadows/highlights, cached analysis, saved legacy/new edits and looks, normalized legacy +400, zoom and 8/16-bit export agreement, Classic Chrome/Classic Negative Fuji recipes with WB shift and camera Highlight/Shadow';
   } finally { sources.forEach(s => engine.release(s)); engine.dispose(); }
 }
 main().catch(e => document.body.dataset.result = `FAIL: ${String(e)}`);

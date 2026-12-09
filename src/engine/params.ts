@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Recipe to shader uniforms. Pure, so it can be tested without a GPU.
 
+import { shadowFactors } from './shadowllf';
 import { STOCK, type Mat3 } from '../film/stocks';
 import { fujiShiftMatrix } from '../film/fujirecipe';
 import { effectiveWb, fujiWhiteBalanceMatrix, type CameraWhites } from '../film/fujilooks';
@@ -139,6 +140,11 @@ export function developUniforms(recipe: Recipe | null, ctx: RenderContext): Unif
     uFilmStructure: 0,
     uToneOn: 0,
     uTeqLegacy: 0,
+    uShadowLift: 0,
+    uShadowF0: [0, 0, 0, 0],
+    uShadowF1: [0, 0, 0, 0],
+    // The tone equalizer atlas's layout (engine toneEqualizerMap): no Shadows gain map by default.
+    uTeqAtlas: [1, 1, 0, 0],
     uToneControls: [0, 0, 0, 0],
     uToneCurve: new Array<number>(128).fill(0),
     uToneBlack: 0,
@@ -178,8 +184,13 @@ export function developUniforms(recipe: Recipe | null, ctx: RenderContext): Unif
   // A custom look's hidden settings, scaled by its Amount.
   const profile = profileSettingsFor(recipe);
   const profileCb = scaledColorBalance(profile, recipe.lookAmount / 100);
+  // Shadows: processing 2's curve, or 3's local lift (shadowllf.ts), whose negative values keep
+  // 2's darkening. A custom look's Shadows keeps the processing it was saved with.
+  const photoShadows = recipe.toneVersions?.shadows, lookShadows = (profile?.adaptiveShadows ?? 0) * recipe.lookAmount / 100;
+  const shadows3 = (photoShadows === 3 ? recipe.shadows : 0) + (profile?.adaptiveShadowsVersion === 3 ? lookShadows : 0);
+  const shadowLift = Math.max(shadows3, 0) / 100;
   const tone: ToneControls = {
-    shadows: (recipe.toneVersions?.shadows === 2 ? recipe.shadows : 0) + (profile?.adaptiveShadows ?? 0) * recipe.lookAmount / 100,
+    shadows: (photoShadows === 2 ? recipe.shadows : 0) + (profile?.adaptiveShadowsVersion === 3 ? 0 : lookShadows) + Math.min(shadows3, 0),
     highlights: recipe.toneVersions?.highlights === 2 ? recipe.highlights : 0,
     blacks: recipe.toneVersions?.blacks === 2 ? recipe.blacks : 0,
     whites: recipe.toneVersions?.whites === 2 ? recipe.whites : 0,
@@ -205,9 +216,11 @@ export function developUniforms(recipe: Recipe | null, ctx: RenderContext): Unif
     uCompare: 0,
     uExposure: recipe.exposure,
     uCurveOn: isIdentity(recipe.curve) && (isIdentity(profile?.curve ?? null) || recipe.lookAmount === 0) ? 0 : 1,
-    uTeqOn: legacyHighlights || toneOn ? 1 : 0,
+    uTeqOn: legacyHighlights || toneOn || shadowLift > 0 ? 1 : 0,
     uTeqLegacy: legacyHighlights ? 1 : 0,
     uToneOn: toneOn ? 1 : 0,
+    uShadowLift: shadowLift,
+    ...(() => { const f = shadowFactors(shadowLift * 100); return { uShadowF0: f.slice(0, 4), uShadowF1: f.slice(4, 8) }; })(),
     uToneControls: [tone.shadows, tone.highlights, tone.blacks, tone.whites],
     uToneCurve: transform.curve,
     uToneBlack: transform.black,
