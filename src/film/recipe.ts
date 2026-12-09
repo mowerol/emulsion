@@ -453,7 +453,7 @@ export function normalizeRecipe(input: unknown): Recipe | null {
     out.blacks = clamp(o.blacks, 0, BLACK_LIFT_MAX);
   }
   // Preserve edits saved with the former extended positive range without exposing +400 in UI.
-  if (out.toneVersions?.shadows !== 2 && out.toneVersions?.shadows !== 1 && typeof o.shadows === 'number' && Number.isFinite(o.shadows) && o.shadows > 100) {
+  if (out.toneVersions?.shadows !== 2 && out.toneVersions?.shadows !== 3 && out.toneVersions?.shadows !== 1 && typeof o.shadows === 'number' && Number.isFinite(o.shadows) && o.shadows > 100) {
     out.shadows = clamp(o.shadows / MAX_SHADOWS_LIFT, 0, 100);
     out.toneVersions = { ...out.toneVersions, shadows: 1 };
   }

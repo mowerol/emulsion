@@ -10,7 +10,7 @@ it('preserves saved HDR processing and adopts adaptive processing only when an o
   expect(legacy.toneVersions).toBeUndefined();
   expect(withSlider(legacy, 'shadows', 100).toneVersions).toBeUndefined();
   const cleared = withSlider(legacy, 'shadows', 0);
-  expect(withSlider(cleared, 'shadows', 100).toneVersions).toEqual({ shadows: 2 });
+  expect(withSlider(cleared, 'shadows', 100).toneVersions).toEqual({ shadows: 3 });
   expect(resetSection(legacy, 'hdr').toneVersions).toEqual(defaultRecipe().toneVersions);
   const saved = { ...defaultRecipe(), shadows: 80, highlights: -60, whites: 30, blacks: -20 };
   expect(normalizeRecipe(JSON.parse(JSON.stringify(saved)))).toEqual(saved);
@@ -25,8 +25,9 @@ it('keeps a saved adaptive Blacks edit and moves Blacks to RawTherapee processin
   expect(cleared.toneVersions?.blacks).toBe(3);
   expect(withSlider(cleared, 'blacks', -60).toneVersions?.blacks).toBe(3);
   expect(normalizeRecipe(JSON.parse(JSON.stringify({ ...cleared, blacks: -60 })))!.toneVersions?.blacks).toBe(3);
-  // Processing 3 belongs to Blacks only.
-  expect(normalizeRecipe({ shadows: 20, toneVersions: { shadows: 3 } })!.toneVersions).toBeUndefined();
+  // Processing 3 exists for Shadows (the local lift) and Blacks, not for Highlights or Whites.
+  expect(normalizeRecipe({ shadows: 20, toneVersions: { shadows: 3 } })!.toneVersions).toEqual({ shadows: 3 });
+  expect(normalizeRecipe({ highlights: 20, toneVersions: { highlights: 3, whites: 3 } })!.toneVersions).toBeUndefined();
 });
 
 it('gives Blacks a −100…+100 slider and keeps older edits saved up to +200', () => {

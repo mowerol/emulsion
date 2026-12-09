@@ -12,11 +12,12 @@ export type ToneKey = typeof TONE_KEYS[number];
 export type ToneControls = Record<ToneKey, number>;
 /**
  * Missing = original units; Shadows 1 = normalized legacy extended lift; 2 = adaptive;
+ * Shadows 3 = the local lift before the look (shadowllf.ts; negative values keep 2's darkening);
  * Blacks 3 = RawTherapee's Exposure Black on the print (blacks.ts).
  */
 export type ToneVersions = Partial<Record<ToneKey, 1 | 2 | 3>>;
 /** The processing new recipes and newly used controls get. */
-export const CURRENT_TONE = { shadows: 2, highlights: 2, blacks: 3, whites: 2 } as const satisfies ToneVersions;
+export const CURRENT_TONE = { shadows: 3, highlights: 2, blacks: 3, whites: 2 } as const satisfies ToneVersions;
 export const TONE_CURVE_SIZE = 128;
 export const TONE_EV_MIN = -16;
 export const TONE_EV_MAX = 8;
@@ -30,7 +31,7 @@ const smooth = (lo: number, hi: number, x: number) => {
 export function normalizeToneVersions(input: unknown): ToneVersions | undefined {
   if (!input || typeof input !== 'object') return undefined;
   const source = input as Record<string, unknown>;
-  const entries = TONE_KEYS.filter(k => source[k] === 2 || k === 'shadows' && source[k] === 1 || k === 'blacks' && source[k] === 3).map(k => [k, source[k]]);
+  const entries = TONE_KEYS.filter(k => source[k] === 2 || k === 'shadows' && (source[k] === 1 || source[k] === 3) || k === 'blacks' && source[k] === 3).map(k => [k, source[k]]);
   return entries.length ? Object.fromEntries(entries) : undefined;
 }
 
@@ -44,8 +45,11 @@ export function copyToneVersions(from: ToneVersions | undefined, to: ToneVersion
   return normalizeToneVersions(result);
 }
 
+/** Adaptive Shadows (processing 2 or 3), in slider units: 0 for the colour balance's older Shadows. */
+export const isAdaptiveShadows = (versions?: ToneVersions) => versions?.shadows === 2 || versions?.shadows === 3;
+
 /** Version 1 preserves legacy extended positive lift on the normalized -100..100 slider. */
-export const legacyShadowValue = (value: number, versions?: ToneVersions) => versions?.shadows === 2 ? 0 : value > 0 && versions?.shadows === 1 ? value * 4 : value;
+export const legacyShadowValue = (value: number, versions?: ToneVersions) => versions?.shadows === 2 || versions?.shadows === 3 ? 0 : value > 0 && versions?.shadows === 1 ? value * 4 : value;
 
 /** Robust log-brightness percentiles: black, shadow, highlight, white. */
 export type ToneAnalysis = [number, number, number, number];

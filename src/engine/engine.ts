@@ -34,6 +34,8 @@ import { FULL, resolveFrame, orientedSize, type Crop, type Orientation, type Rec
 import { Gpu, GpuError, Lru, type Program, type SpareSpec, type Target } from './gpu';
 import { InputMode, LUT_UNIT, MASK_GLOW_UNIT, colorBalanceUniforms, developUniforms, llParams, needsPasses, type Uniforms } from './params';
 import { maskActive } from '../film/masks';
+import { ShadowMap } from './shadowmap';
+import { shadowMapSize } from './shadowllf';
 import { textureData } from './lut3d';
 import { filmTextureData } from './film';
 import { FilmDevGpu } from './filmdevgpu';
@@ -168,6 +170,9 @@ interface Chain {
   /** The tone equalizer instances' blurred maps side by side (the photo's, then each masked one's). */
   teqAtlas?: Target;
   teqMade?: { input: WebGLTexture; key: string };
+  /** Shadows processing 3's map levels (and twice their size, for a large source); made on first use. */
+  shadowLevels?: Target;
+  shadowLevels2?: Target;
 }
 
 /** Haze removal's working images at one source size, all 32-bit (see Engine.dehazeMap). */
@@ -280,6 +285,8 @@ interface Products {
   colorDelta?: WebGLTexture;
   usmMap?: WebGLTexture;
   teq?: WebGLTexture;
+  /** The tone equalizer atlas's layout (uTeqAtlas), with Shadows' base guide. */
+  teqAtlas?: number[];
   hal?: WebGLTexture;
   glow?: WebGLTexture;
   /** The masks' Glow fields (a texture array, OpticsGpu.renderMasked). */
@@ -557,6 +564,7 @@ export class Engine {
   private dehazeP: Program;
   private extract: Program;
   private teqMask: Program;
+  private shadowMap?: ShadowMap;
   private sampleP: Program;
   /** The point curve's lookup table, re-uploaded only when the curve changes. */
   private curveData: number[] | null = null;
@@ -641,7 +649,7 @@ export class Engine {
     this.down = this.gpu.program(SHADERS.vertex, SHADERS.down);
     this.store = this.gpu.hdr ? 1 : 0.25;
     this.lutTex = new Lru<WebGLTexture>(10, (t) => this.gpu.gl.deleteTexture(t));
-    this.chains = new Lru<Chain>(6, (c) => { c.optics?.dispose(); [...c.levels, c.halTmp, c.glowTmp, c.hA, c.hB, ...(c.teq ?? []), ...(c.teqTmp ? [c.teqTmp] : []), ...(c.teqAtlas ? [c.teqAtlas] : [])].forEach((t) => this.gpu.free(t)); });
+    this.chains = new Lru<Chain>(6, (c) => { c.optics?.dispose(); [...c.levels, c.halTmp, c.glowTmp, c.hA, c.hB, ...(c.teq ?? []), ...(c.teqTmp ? [c.teqTmp] : []), ...(c.teqAtlas ? [c.teqAtlas] : []), ...(c.shadowLevels ? [c.shadowLevels] : []), ...(c.shadowLevels2 ? [c.shadowLevels2] : [])].forEach((t) => this.gpu.free(t)); });
     this.outs = new Lru<Target>(12, (t) => this.gpu.free(t));
     this.llCurve = this.gpu.program(SHADERS.vertex, SHADERS.llcurve);
     this.llReduce = this.gpu.program(SHADERS.vertex, SHADERS.llreduce);
@@ -1896,34 +1904,66 @@ export class Engine {
     const gl = g.gl;
     const ch = this.chain(src.w, src.h);
     const tiles = (u.uTeqTiles as number | undefined) ?? 1;
+    const top = ch.pyramid.halation;
+    const [lw, lh] = ch.pyramid.sizes[top];
+    // Shadows' base guide sits below the tiles (shadowmap.ts).
+    const shadows = ((u.uShadowLift as number | undefined) ?? 0) > 0;
+    const [mw, mh] = shadows ? shadowMapSize(src.w, src.h) : [0, 0];
+    const aw = Math.max(lw * tiles, mw), ah = lh + mh;
+    u.uTeqAtlas = [lw * tiles / aw, lh / ah, mw / aw, mh / ah];
     // Tile 0 precedes the photo's HDR controls, so every amount can reuse it. Masked
     // instances follow that adjustment and therefore also depend on its current curve.
-    const key = `${pick(u, BEFORE_MASKS)}|${tiles}|${u.uTeqOn}|${tiles > 1 ? pick(u, ['uToneCurve', 'uToneBlack', 'uToneOn', 'uTeqLegacy', 'uTeqF0', 'uTeqF1']) : ''}`;
+    const key = `${pick(u, BEFORE_MASKS)}|${tiles}|${u.uTeqOn}|${shadows}|${tiles > 1 ? pick(u, ['uToneCurve', 'uToneBlack', 'uToneOn', 'uTeqLegacy', 'uTeqF0', 'uTeqF1', 'uShadowLift']) : ''}`;
     if (ch.teqAtlas && ch.teqMade?.input === src.tex && ch.teqMade.key === key) return ch.teqAtlas.tex;
-    const top = ch.pyramid.halation;
     if (!ch.teq || !ch.teqTmp) {
       ch.teq = ch.pyramid.sizes.slice(0, top + 1).map(([w, h]) => g.target(w, h, true, g.float32));
       ch.teqTmp = g.target(ch.teq[top].w, ch.teq[top].h, true, g.float32);
     }
     const level = ch.teq[top];
-    if (ch.teqAtlas && ch.teqAtlas.w !== level.w * tiles) {
+    if (ch.teqAtlas && (ch.teqAtlas.w !== aw || ch.teqAtlas.h !== ah)) {
       g.free(ch.teqAtlas);
       ch.teqAtlas = undefined;
     }
-    const atlas = (ch.teqAtlas ??= g.target(level.w * tiles, level.h, true, g.float32));
+    const atlas = (ch.teqAtlas ??= g.target(aw, ah, true, g.float32));
     const local = (u.uMaskLocal as number[] | undefined) ?? [];
     const plan = blurPlan(level.w, (MASK_SIGMA * Math.max(level.w, level.h)) / level.w);
-    // Without the photo's own instance, tile 0 is left unused.
-    for (let tile = u.uTeqOn === 1 ? 0 : 1; tile < tiles; tile++) {
-      // The instance's input: the photo's instance (except for its own map) and the masked ones
-      // in earlier tiles applied, the rest turned off.
+    // The instance's input: the photo's instance (except for its own map) and the masked ones
+    // in earlier tiles applied, the rest turned off.
+    const input = (tile: number, to: Target, texel: [number, number]) => {
       const before = local.map((v, k) => (k % 4 === 0 && local[k + 1] >= tile ? 0 : v));
       g.bind(0, src.tex);
       g.bind(4, tile ? atlas.tex : g.blackTexture);
       g.bind(DEHAZE_UNIT, dehaze);
-      this.teqMask.set({ ...u, uSrc: 0, uDehazeTex: DEHAZE_UNIT, uTexel: [1 / src.w, 1 / src.h], uTeqTex: 4, uTeqLocal: 1, uTeqOn: tile ? u.uTeqOn : 0, ...(local.length ? { uMaskLocal: before } : {}) });
+      this.teqMask.set({ ...u, uSrc: 0, uDehazeTex: DEHAZE_UNIT, uTexel: texel, uTeqTex: 4, uTeqLocal: 1, uTeqOn: tile ? u.uTeqOn : 0, ...(local.length ? { uMaskLocal: before } : {}) });
       g.bindArray(MASK_UNIT, maskTex);
-      g.draw(this.teqMask, ch.teq[0], ch.teq[0].w, ch.teq[0].h);
+      g.draw(this.teqMask, to, to.w, to.h);
+    };
+    if (shadows) {
+      // The map's levels: each map pixel the mean log brightness over its footprint (four taps a
+      // quarter of it from the centre; a photo more than twice the map's size goes through twice
+      // the map's size and a 2 x 2 mean, so every source pixel is near a tap).
+      const twice = Math.max(src.w, src.h) > 2.5 * Math.max(mw, mh);
+      const sized = (t: Target | undefined, w: number, h: number) => {
+        if (t?.w === w && t.h === h) return t;
+        if (t) g.free(t);
+        return g.target(w, h, true, true);
+      };
+      const levels = (ch.shadowLevels = sized(ch.shadowLevels, mw, mh));
+      if (twice) {
+        const big = (ch.shadowLevels2 = sized(ch.shadowLevels2, 2 * mw, 2 * mh));
+        input(0, big, [0.125 / mw, 0.125 / mh]);
+        this.downsample(big, levels);
+      } else input(0, levels, [0.25 / mw, 0.25 / mh]);
+      // The base's guide (shadowmap.ts): darktable's local Laplacian, then the guided filter.
+      const gain = (this.shadowMap ??= new ShadowMap(g)).build(levels);
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, gain.fbo);
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, atlas.fbo);
+      gl.blitFramebuffer(0, 0, mw, mh, 0, lh, mw, lh + mh, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    }
+    // Without the photo's own instance, tile 0 is left unused.
+    for (let tile = u.uTeqOn === 1 ? 0 : 1; tile < tiles; tile++) {
+      input(tile, ch.teq[0], [1 / src.w, 1 / src.h]);
       for (let i = 1; i <= top; i++) this.downsample(ch.teq[i - 1], ch.teq[i]);
       this.blur(level, ch.teqTmp, plan.spread, plan.iterations);
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, level.fbo);
@@ -3671,6 +3711,7 @@ export class Engine {
       const transform = adaptiveToneTransform(toneAnalysis, { shadows, highlights, blacks, whites });
       u.uToneCurve = transform.curve; u.uToneBlack = transform.black; u.uToneWhite = transform.white;
     }
+    if (teqLocal && this.inject?.teqAtlas) u.uTeqAtlas = this.inject.teqAtlas;
     if (teqLocal) teq = this.inject ? this.inject.teq ?? g.blackTexture : this.toneEqualizerMap(src, u, maskTex, dehaze);
     if (highlights && this.inject) {
       hal = this.inject.hal ?? g.blackTexture;
@@ -3724,7 +3765,7 @@ export class Engine {
     }
     g.bindArray(MASK_GLOW_UNIT, maskGlow);
     if (opts.products) {
-      Object.assign(opts.products, { toneAnalysis, teq: teqLocal ? teq : undefined, hal, glow, maskGlow, mask: maskTex, ambient: photoDehaze ? this.dehazeAmbient(src, u) : null });
+      Object.assign(opts.products, { toneAnalysis, teq: teqLocal ? teq : undefined, teqAtlas: teqLocal ? u.uTeqAtlas as number[] : undefined, hal, glow, maskGlow, mask: maskTex, ambient: photoDehaze ? this.dehazeAmbient(src, u) : null });
       opts.products.maskedAmbient = new Map(dehazeMasked.flatMap((m, i) => this.L.dhMasked[i]?.ambient ? [[m.slot, this.L.dhMasked[i].ambient!] as const] : []));
       if (!passes.clarity && !passes.texture && !maskClarity.length && !maskTexture.length && !colorDraft && !(opts.live && passes.usm)) return;
     }

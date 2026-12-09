@@ -12,7 +12,7 @@ import { normalizeGrading } from './grading';
 import { normalizeColor, tidyColor, type ColorAdjust, type Recipe } from './recipe';
 import { profileSettingsFor, registerFileLut } from './looks';
 import { normalizeFujiRecipe, type FujiRecipe } from './fujirecipe';
-import { copyToneVersions, legacyShadowValue } from '../engine/adaptivetone';
+import { copyToneVersions, isAdaptiveShadows, legacyShadowValue } from '../engine/adaptivetone';
 
 /**
  * A custom look's LUT, with how much of it applies (0 to 1): a system look it refers to, or a LUT
@@ -37,6 +37,8 @@ export type LutSource = (
 export interface ProfileSettings {
   /** The adaptive Shadows instance, in slider units; absent keeps a saved look's original grade. */
   adaptiveShadows?: number;
+  /** Its processing: 3 = the local lift (engine/shadowllf.ts); absent = 2, the adaptive curve. */
+  adaptiveShadowsVersion?: 3;
   /** A colour balance rgb instance, darktable's units (the photo's own sliders and grading, combined). */
   colorBalance: Partial<CbParams> | null;
   curve: ToneCurve | null;
@@ -61,7 +63,7 @@ const SCALED = /(_Y|_C)$|^(chroma|saturation|brilliance)_|^(vibrance|contrast|hu
 
 /** The photo's colour and tone settings, as a profile's hidden settings. */
 export function settingsFromRecipe(r: Recipe, lut: LutSource | null): ProfileSettings {
-  const adaptive = r.toneVersions?.shadows === 2;
+  const adaptive = isAdaptiveShadows(r.toneVersions);
   const cb: CbParams = { ...sliderParams(colorBalanceParams(r.contrast, r.vibrance, r.saturation, legacyShadowValue(r.shadows, r.toneVersions))), ...r.grading };
   const changed = Object.fromEntries(
     (Object.keys(cb) as (keyof CbParams)[]).filter((k) => cb[k] !== CB_DEFAULTS[k] && k !== 'grey_fulcrum').map((k) => [k, cb[k]]),
@@ -72,7 +74,7 @@ export function settingsFromRecipe(r: Recipe, lut: LutSource | null): ProfileSet
     colorBalance: any ? { ...changed, grey_fulcrum: cb.grey_fulcrum } : null,
     curve: isIdentity(r.curve) ? null : r.curve,
     lut,
-    ...(adaptive && r.shadows !== 0 ? { adaptiveShadows: r.shadows } : {}),
+    ...(adaptive && r.shadows !== 0 ? { adaptiveShadows: r.shadows, ...(r.toneVersions?.shadows === 3 ? { adaptiveShadowsVersion: 3 as const } : {}) } : {}),
     ...(r.scanner !== 'straight' ? { scanner: r.scanner } : {}),
     ...(tidyColor(r.color) ? { color: structuredClone(r.color!) } : {}),
   };
@@ -93,7 +95,7 @@ export function recipeFromSettings(r: Recipe, s: ProfileSettings): Recipe {
     vibrance: (cb.vibrance ?? 0) * 100,
     saturation: (cb.saturation_global ?? 0) * 100,
     shadows: s.adaptiveShadows ?? (cb.shadows_Y ?? 0) * (extended ? 25 : 100),
-    toneVersions: copyToneVersions(s.adaptiveShadows !== undefined ? { shadows: 2 } : extended ? { shadows: 1 } : undefined, r.toneVersions, ['shadows']),
+    toneVersions: copyToneVersions(s.adaptiveShadows !== undefined ? { shadows: s.adaptiveShadowsVersion ?? 2 } : extended ? { shadows: 1 } : undefined, r.toneVersions, ['shadows']),
     grading: normalizeGrading(cb),
     curve: s.curve,
     color: s.color ? structuredClone(s.color) : null,
@@ -137,7 +139,7 @@ export function scaledSettings(s: ProfileSettings, amount: number): ProfileSetti
     colorBalance: changed && Object.keys(changed).length ? changed : null,
     curve: amount > 0 ? curve : null,
     lut: s.lut && { ...s.lut, amount: s.lut.amount * amount },
-    ...(s.adaptiveShadows ? { adaptiveShadows: s.adaptiveShadows * Math.max(0, Math.min(1, amount)) } : {}),
+    ...(s.adaptiveShadows ? { adaptiveShadows: s.adaptiveShadows * Math.max(0, Math.min(1, amount)), ...(s.adaptiveShadowsVersion ? { adaptiveShadowsVersion: s.adaptiveShadowsVersion } : {}) } : {}),
     ...(s.scanner ? { scanner: s.scanner } : {}),
     ...(scaledColor(s.color, amount) ? { color: scaledColor(s.color, amount)! } : {}),
     // The grey mix blends by Amount (darktable's opacity), so a part Amount is kept as its own strength.
@@ -221,7 +223,7 @@ export function normalizeSettings(input: unknown): ProfileSettings | null {
   const grey = Array.isArray(o.grey) && o.grey.length === 3 && o.grey.every(finite) && o.grey.some((v) => v !== 0)
     ? o.grey.map((v: number) => Math.min(Math.max(v, -2), 2)) as [number, number, number] : null;
   const greyAmount = grey && finite(o.greyAmount) && (o.greyAmount as number) < 1 ? { greyAmount: Math.max(0, o.greyAmount as number) } : {};
-  return { colorBalance, curve: normalizeCurve(o.curve), lut: normalizeLut(o.lut ?? (o.look && { kind: 'pack', ...(o.look as object) })), ...(finite(o.adaptiveShadows) && o.adaptiveShadows !== 0 ? { adaptiveShadows: Math.min(100, Math.max(-100, o.adaptiveShadows as number)) } : {}), ...(isScannerId(o.scanner) ? { scanner: o.scanner } : {}), ...(color ? { color } : {}), ...(grey ? { grey, ...greyAmount } : {}) };
+  return { colorBalance, curve: normalizeCurve(o.curve), lut: normalizeLut(o.lut ?? (o.look && { kind: 'pack', ...(o.look as object) })), ...(finite(o.adaptiveShadows) && o.adaptiveShadows !== 0 ? { adaptiveShadows: Math.min(100, Math.max(-100, o.adaptiveShadows as number)), ...(o.adaptiveShadowsVersion === 3 ? { adaptiveShadowsVersion: 3 as const } : {}) } : {}), ...(isScannerId(o.scanner) ? { scanner: o.scanner } : {}), ...(color ? { color } : {}), ...(grey ? { grey, ...greyAmount } : {}) };
 }
 
 /** A look's LUT read from a file. Looks saved first wrote a system look as `look: { pack, stock, amount }`. */
