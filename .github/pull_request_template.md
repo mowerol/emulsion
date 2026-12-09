@@ -7,7 +7,7 @@
 ## Ported from
 
 <!-- For image processing: the upstream project, file and commit, and the NOTICE.md entry.
-     Any deviation from upstream, and why (agreed with Oli first). Delete if nothing is ported. -->
+     Any deviation from upstream, and why: its source or the measured shortfall (CLAUDE.md, "Deviate where upstream falls short"). Delete if nothing is ported. -->
 
 ## Evidence
 
