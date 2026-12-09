@@ -31,6 +31,14 @@ describe('develop uniforms', () => {
     expect([darken.uShadowLift, darken.uToneOn, (darken.uToneControls as number[])[0]]).toEqual([0, 1, -50]);
     const v2 = developUniforms({ ...defaultRecipe('neutral'), toneVersions: { shadows: 2 }, shadows: 50 }, ctx);
     expect([v2.uShadowLift, v2.uToneOn, (v2.uToneControls as number[])[0]]).toEqual([0, 1, 50]);
+    // Highlights processing 3 pulls down through the same local stage; positive values keep processing 2's curve.
+    const pull = developUniforms({ ...defaultRecipe('neutral'), highlights: -50 }, ctx);
+    expect([pull.uHighlightPull, pull.uShadowLift, pull.uTeqOn, pull.uToneOn, pull.uTeqLegacy, (pull.uToneControls as number[])[1]]).toEqual([0.5, 0, 1, 0, 0, 0]);
+    expect(needsPasses(pull).toneEqualizer).toBe(true);
+    const lifted = developUniforms({ ...defaultRecipe('neutral'), shadows: 40, highlights: -50 }, ctx);
+    expect(lifted.uLocalToneF0).not.toEqual(lift.uLocalToneF0);
+    const h2 = developUniforms({ ...defaultRecipe('neutral'), toneVersions: { highlights: 2 }, highlights: -50 }, ctx);
+    expect([h2.uHighlightPull, h2.uToneOn, (h2.uToneControls as number[])[1]]).toEqual([0, 1, -50]);
     const mixed = developUniforms({ ...defaultRecipe(), toneVersions: { shadows: 2 }, shadows: 100, highlights: -50, blacks: -40 }, ctx);
     expect(mixed.uToneOn).toBe(1);
     expect(mixed.uTeqLegacy).toBe(1);

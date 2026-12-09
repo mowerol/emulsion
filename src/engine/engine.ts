@@ -36,6 +36,7 @@ import { InputMode, LUT_UNIT, MASK_GLOW_UNIT, colorBalanceUniforms, developUnifo
 import { maskActive } from '../film/masks';
 import { ShadowMap } from './shadowmap';
 import { shadowMapSize } from './shadowllf';
+import { localToneFactors } from './highlightllf';
 import { textureData } from './lut3d';
 import { filmTextureData } from './film';
 import { FilmDevGpu } from './filmdevgpu';
@@ -1906,14 +1907,14 @@ export class Engine {
     const tiles = (u.uTeqTiles as number | undefined) ?? 1;
     const top = ch.pyramid.halation;
     const [lw, lh] = ch.pyramid.sizes[top];
-    // Shadows' base guide sits below the tiles (shadowmap.ts).
-    const shadows = ((u.uShadowLift as number | undefined) ?? 0) > 0;
+    // The local tone base's guide (Shadows and Highlights processing 3) sits below the tiles (shadowmap.ts).
+    const shadows = ((u.uShadowLift as number | undefined) ?? 0) > 0 || ((u.uHighlightPull as number | undefined) ?? 0) > 0;
     const [mw, mh] = shadows ? shadowMapSize(src.w, src.h) : [0, 0];
     const aw = Math.max(lw * tiles, mw), ah = lh + mh;
     u.uTeqAtlas = [lw * tiles / aw, lh / ah, mw / aw, mh / ah];
     // Tile 0 precedes the photo's HDR controls, so every amount can reuse it. Masked
     // instances follow that adjustment and therefore also depend on its current curve.
-    const key = `${pick(u, BEFORE_MASKS)}|${tiles}|${u.uTeqOn}|${shadows}|${tiles > 1 ? pick(u, ['uToneCurve', 'uToneBlack', 'uToneOn', 'uTeqLegacy', 'uTeqF0', 'uTeqF1', 'uShadowLift']) : ''}`;
+    const key = `${pick(u, BEFORE_MASKS)}|${tiles}|${u.uTeqOn}|${shadows}|${tiles > 1 ? pick(u, ['uToneCurve', 'uToneBlack', 'uToneOn', 'uTeqLegacy', 'uTeqF0', 'uTeqF1', 'uShadowLift', 'uHighlightPull', 'uLocalToneF0', 'uLocalToneF1']) : ''}`;
     if (ch.teqAtlas && ch.teqMade?.input === src.tex && ch.teqMade.key === key) return ch.teqAtlas.tex;
     if (!ch.teq || !ch.teqTmp) {
       ch.teq = ch.pyramid.sizes.slice(0, top + 1).map(([w, h]) => g.target(w, h, true, g.float32));
@@ -3705,11 +3706,19 @@ export class Engine {
       }
     }
     let toneAnalysis: ToneAnalysis | undefined;
-    if (u.uToneOn === 1 && !picking) {
+    const pull = (u.uHighlightPull as number | undefined) ?? 0;
+    if ((u.uToneOn === 1 || pull > 0) && !picking) {
       toneAnalysis = this.inject?.toneAnalysis ?? (this.L.adaptiveTone ??= new AdaptiveToneGpu(g, this.toneAnalysisP)).analyze(src.tex, u, dehaze);
-      const [shadows, highlights, blacks, whites] = u.uToneControls as number[];
-      const transform = adaptiveToneTransform(toneAnalysis, { shadows, highlights, blacks, whites });
-      u.uToneCurve = transform.curve; u.uToneBlack = transform.black; u.uToneWhite = transform.white;
+      if (u.uToneOn === 1) {
+        const [shadows, highlights, blacks, whites] = u.uToneControls as number[];
+        const transform = adaptiveToneTransform(toneAnalysis, { shadows, highlights, blacks, whites });
+        u.uToneCurve = transform.curve; u.uToneBlack = transform.black; u.uToneWhite = transform.white;
+      }
+      // Highlights processing 3 eases off towards the photo's own white (highlightllf.ts).
+      if (pull > 0) {
+        const f = localToneFactors(100 * ((u.uShadowLift as number | undefined) ?? 0), -100 * pull, toneAnalysis);
+        u.uLocalToneF0 = f.slice(0, 4); u.uLocalToneF1 = f.slice(4, 8);
+      }
     }
     if (teqLocal && this.inject?.teqAtlas) u.uTeqAtlas = this.inject.teqAtlas;
     if (teqLocal) teq = this.inject ? this.inject.teq ?? g.blackTexture : this.toneEqualizerMap(src, u, maskTex, dehaze);
