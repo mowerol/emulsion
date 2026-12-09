@@ -26,7 +26,8 @@
 //   (at most 0.5 EV at -100) to every band. Its strength is Oli's choice by eye (2026-12-09).
 // Positive Highlights keeps processing 2 (adaptivetone.ts).
 import { bandFactors } from './toneequalizer';
-import { SHADOW_BANDS, shadowScale } from './shadowllf';
+import { SHADOW_BANDS, bandLevel, photoWhite, shadowScale } from './shadowllf';
+import { whiteBands } from './whitellf';
 import type { ToneAnalysis } from './adaptivetone';
 
 /** The nine bands (-8 to 0 EV of darktable's boosted luminance) at Highlights -100, in EV. With the
@@ -42,11 +43,7 @@ export const HIGHLIGHT_EASE = { kept: 0.7, over: 1.5 };
  *  (stops re grey, where the neutral print's shoulder begins); none below `from`. */
 export const HIGHLIGHT_WIDE = { pull: -0.5, from: 2.5, range: 2.5 };
 
-/** Band i's level, stops re grey (shadowBandLift's mapping: ev = level + log2(0.18) - 1.57). */
-export const bandLevel = (i: number) => i - 8 - Math.log2(0.18) + 1.57;
-
-/** The photo's white, stops re grey, from analyzeTone (the tone equalizer's boosted RGB norm). */
-export const photoWhite = (analysis: ToneAnalysis) => analysis[3] - Math.log2(0.18 * Math.sqrt(3) * 2 ** -1.57);
+export { bandLevel, photoWhite };
 
 /** Highlights (negative, -100 to 0) to a scale of the bands, 0 to 1. */
 export function highlightScale(highlights: number): number {
@@ -75,9 +72,11 @@ export function highlightBands(highlights: number, analysis: ToneAnalysis): numb
   });
 }
 
-/** The shared instance's band factors: Shadows processing 3 (0 to 100) and Highlights processing 3
- *  (negative, -100 to 0), one least-squares fit as for one darktable tone equalizer. */
-export function localToneFactors(shadows: number, highlights: number, analysis: ToneAnalysis): number[] {
+/** The shared instance's band factors: Shadows processing 3 (0 to 100), Highlights processing 3
+ *  (negative, -100 to 0) and Whites processing 3 (-100 to 100, whitellf.ts, read after Highlights),
+ *  one least-squares fit as for one darktable tone equalizer. */
+export function localToneFactors(shadows: number, highlights: number, analysis: ToneAnalysis, whites = 0): number[] {
   const s = shadowScale(shadows), h = highlightBands(Math.min(highlights, 0), analysis);
-  return bandFactors(SHADOW_BANDS.map((b, i) => b * s + h[i]));
+  const w = whiteBands(whites, h);
+  return bandFactors(SHADOW_BANDS.map((b, i) => b * s + h[i] + w[i]));
 }

@@ -12,8 +12,8 @@ const ctx = { width: 1600, height: 1067, seed: 3, inputMode: InputMode.DisplayLi
 
 describe('develop uniforms', () => {
   it('routes broad HDR controls through the adaptive stage and leaves legacy controls independent', () => {
-    for (const key of ['highlights', 'whites'] as const) {
-      const r = { ...defaultRecipe('neutral'), [key]: 50 };
+    for (const [key, toneVersions] of [['highlights', defaultRecipe('neutral').toneVersions], ['whites', { whites: 2 as const }]] as const) {
+      const r = { ...defaultRecipe('neutral'), toneVersions, [key]: 50 };
       const u = developUniforms(r, ctx);
       expect(u.uToneOn).toBe(1);
       expect(u.uTeqLegacy).toBe(0);
@@ -39,6 +39,17 @@ describe('develop uniforms', () => {
     expect(lifted.uLocalToneF0).not.toEqual(lift.uLocalToneF0);
     const h2 = developUniforms({ ...defaultRecipe('neutral'), toneVersions: { highlights: 2 }, highlights: -50 }, ctx);
     expect([h2.uHighlightPull, h2.uToneOn, (h2.uToneControls as number[])[1]]).toEqual([0, 1, -50]);
+    // Whites processing 3, both signs, on the same local stage: no print stretch and no curve.
+    for (const whites of [-60, 40]) {
+      const w = developUniforms({ ...defaultRecipe('neutral'), whites }, ctx);
+      expect([w.uLocalWhites, w.uShadowLift, w.uHighlightPull, w.uTeqOn, w.uToneOn, w.uToneWhite, (w.uToneControls as number[])[3], w.uSigMag]).toEqual([whites / 100, 0, 0, 1, 0, 1, 0, 1]);
+      expect(w.uSigS).toEqual(packCurve(toneCurveFor(0, 0)));
+      expect(needsPasses(w).toneEqualizer).toBe(true);
+    }
+    expect(developUniforms({ ...defaultRecipe('neutral'), whites: 40, highlights: -50 }, ctx).uLocalToneF0).not.toEqual(pull.uLocalToneF0);
+    // Saved processing 2 Whites keeps its print stretch (positive) and curve (negative).
+    const w2 = developUniforms({ ...defaultRecipe('neutral'), toneVersions: { whites: 2 }, whites: -60 }, ctx);
+    expect([w2.uLocalWhites, w2.uToneOn, (w2.uToneControls as number[])[3]]).toEqual([0, 1, -60]);
     const mixed = developUniforms({ ...defaultRecipe(), toneVersions: { shadows: 2 }, shadows: 100, highlights: -50, blacks: -40 }, ctx);
     expect(mixed.uToneOn).toBe(1);
     expect(mixed.uTeqLegacy).toBe(1);

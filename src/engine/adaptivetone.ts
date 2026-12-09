@@ -14,11 +14,12 @@ export type ToneControls = Record<ToneKey, number>;
  * Missing = original units; Shadows 1 = normalized legacy extended lift; 2 = adaptive;
  * Shadows 3 = the local lift before the look (shadowllf.ts; negative values keep 2's darkening);
  * Highlights 3 = the local pull on the same base (highlightllf.ts; positive values keep 2's curve);
+ * Whites 3 = bands at the photo's white on the same base, both signs (whitellf.ts);
  * Blacks 3 = RawTherapee's Exposure Black on the print (blacks.ts).
  */
 export type ToneVersions = Partial<Record<ToneKey, 1 | 2 | 3>>;
 /** The processing new recipes and newly used controls get. */
-export const CURRENT_TONE = { shadows: 3, highlights: 3, blacks: 3, whites: 2 } as const satisfies ToneVersions;
+export const CURRENT_TONE = { shadows: 3, highlights: 3, blacks: 3, whites: 3 } as const satisfies ToneVersions;
 export const TONE_CURVE_SIZE = 128;
 export const TONE_EV_MIN = -16;
 export const TONE_EV_MAX = 8;
@@ -32,7 +33,7 @@ const smooth = (lo: number, hi: number, x: number) => {
 export function normalizeToneVersions(input: unknown): ToneVersions | undefined {
   if (!input || typeof input !== 'object') return undefined;
   const source = input as Record<string, unknown>;
-  const entries = TONE_KEYS.filter(k => source[k] === 2 || k === 'shadows' && (source[k] === 1 || source[k] === 3) || (k === 'blacks' || k === 'highlights') && source[k] === 3).map(k => [k, source[k]]);
+  const entries = TONE_KEYS.filter(k => source[k] === 2 || k === 'shadows' && (source[k] === 1 || source[k] === 3) || (k === 'blacks' || k === 'highlights' || k === 'whites') && source[k] === 3).map(k => [k, source[k]]);
   return entries.length ? Object.fromEntries(entries) : undefined;
 }
 

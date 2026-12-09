@@ -1907,14 +1907,14 @@ export class Engine {
     const tiles = (u.uTeqTiles as number | undefined) ?? 1;
     const top = ch.pyramid.halation;
     const [lw, lh] = ch.pyramid.sizes[top];
-    // The local tone base's guide (Shadows and Highlights processing 3) sits below the tiles (shadowmap.ts).
-    const shadows = ((u.uShadowLift as number | undefined) ?? 0) > 0 || ((u.uHighlightPull as number | undefined) ?? 0) > 0;
+    // The local tone base's guide (Shadows, Highlights and Whites processing 3) sits below the tiles (shadowmap.ts).
+    const shadows = ((u.uShadowLift as number | undefined) ?? 0) > 0 || ((u.uHighlightPull as number | undefined) ?? 0) > 0 || ((u.uLocalWhites as number | undefined) ?? 0) !== 0;
     const [mw, mh] = shadows ? shadowMapSize(src.w, src.h) : [0, 0];
     const aw = Math.max(lw * tiles, mw), ah = lh + mh;
     u.uTeqAtlas = [lw * tiles / aw, lh / ah, mw / aw, mh / ah];
     // Tile 0 precedes the photo's HDR controls, so every amount can reuse it. Masked
     // instances follow that adjustment and therefore also depend on its current curve.
-    const key = `${pick(u, BEFORE_MASKS)}|${tiles}|${u.uTeqOn}|${shadows}|${tiles > 1 ? pick(u, ['uToneCurve', 'uToneBlack', 'uToneOn', 'uTeqLegacy', 'uTeqF0', 'uTeqF1', 'uShadowLift', 'uHighlightPull', 'uLocalToneF0', 'uLocalToneF1']) : ''}`;
+    const key = `${pick(u, BEFORE_MASKS)}|${tiles}|${u.uTeqOn}|${shadows}|${tiles > 1 ? pick(u, ['uToneCurve', 'uToneBlack', 'uToneOn', 'uTeqLegacy', 'uTeqF0', 'uTeqF1', 'uShadowLift', 'uHighlightPull', 'uLocalWhites', 'uLocalToneF0', 'uLocalToneF1']) : ''}`;
     if (ch.teqAtlas && ch.teqMade?.input === src.tex && ch.teqMade.key === key) return ch.teqAtlas.tex;
     if (!ch.teq || !ch.teqTmp) {
       ch.teq = ch.pyramid.sizes.slice(0, top + 1).map(([w, h]) => g.target(w, h, true, g.float32));
@@ -3714,9 +3714,10 @@ export class Engine {
         const transform = adaptiveToneTransform(toneAnalysis, { shadows, highlights, blacks, whites });
         u.uToneCurve = transform.curve; u.uToneBlack = transform.black; u.uToneWhite = transform.white;
       }
-      // Highlights processing 3 eases off towards the photo's own white (highlightllf.ts).
+      // Highlights processing 3 eases off towards the photo's own white (highlightllf.ts); Whites reads
+      // the level after it (whitellf.ts), so the shared factors are refitted with both.
       if (pull > 0) {
-        const f = localToneFactors(100 * ((u.uShadowLift as number | undefined) ?? 0), -100 * pull, toneAnalysis);
+        const f = localToneFactors(100 * ((u.uShadowLift as number | undefined) ?? 0), -100 * pull, toneAnalysis, 100 * ((u.uLocalWhites as number | undefined) ?? 0));
         u.uLocalToneF0 = f.slice(0, 4); u.uLocalToneF1 = f.slice(4, 8);
       }
     }
