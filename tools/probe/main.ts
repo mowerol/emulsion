@@ -29,7 +29,7 @@ import { invert3 } from '../../src/engine/color';
 import type { Vec3 } from '../../src/film/stocks';
 import { blackToeLift, toneForward, toneProfileRgb } from '../../src/engine/tone';
 import { blacksPrint } from '../../src/engine/blacks';
-import { adaptiveBlackLift } from '../../src/engine/adaptivetone';
+import { adaptiveBlackLift, type ToneAnalysis } from '../../src/engine/adaptivetone';
 import { histogram } from '../../src/engine/histogram';
 import { drawHistogram, Histogram as HistogramPanel } from '../../src/ui/Histogram';
 import { createElement } from 'react';
@@ -67,6 +67,7 @@ import { setBackupSettings } from '../../src/library/catalogbackup';
 import { startLookEdit, useApp } from '../../src/library/store';
 import { bandFactors, bandGains, correction, luminance, toneEqualize } from '../../src/engine/toneequalizer';
 import { shadowBase, shadowFactors, shadowGuide, shadowLevel, shadowLiftRgb } from '../../src/engine/shadowllf';
+import { localToneFactors } from '../../src/engine/highlightllf';
 import { ShadowMap } from '../../src/engine/shadowmap';
 import denoiseFixture from '../../src/engine/fixtures/denoiseprofile-reference.json';
 import { denoiseSetup, denoiseWavelets, domainMatrices } from '../../src/engine/denoiseprofile';
@@ -1136,7 +1137,7 @@ function probeToneEqualizer(eng: Engine) {
   // Shadows alone (shadowllf.ts): per pixel (no map: the pixel's own level is its base) and with a
   // known guide below the tiles, at full and part strength, over dark colours, greys and highlights.
   const dark: Vec3[] = [[0.002, 0.003, 0.006], [0.01, 0.006, 0.004], [0.03, 0.03, 0.03], [0.0004, 0.0004, 0.0004], [0.18, 0.18, 0.18], [0.004, 0.02, 0.008], ...COLOURS];
-  const lift = (amount: number) => { const f = shadowFactors(amount); return { uTeqOn: 1, uToneOn: 0, uTeqLegacy: 0, uTeqTiles: 1, uShadowLift: amount / 100, uShadowF0: f.slice(0, 4), uShadowF1: f.slice(4, 8) }; };
+  const lift = (amount: number) => { const f = shadowFactors(amount); return { uTeqOn: 1, uToneOn: 0, uTeqLegacy: 0, uTeqTiles: 1, uShadowLift: amount / 100, uLocalToneF0: f.slice(0, 4), uLocalToneF1: f.slice(4, 8) }; };
   const flatRef = (amount: number) => (c: Vec3) => shadowLiftRgb(c, shadowLevel(c), shadowFactors(amount));
   const shadowsPerPixel = probeStage(eng, ['stages/toneequalizer.glsl'], 'stageToneEqualizer(c, vec2(0.5))', dark, {
     full: { uniforms: { ...lift(100), uTeqLocal: 0, uTeqAtlas: [1, 1, 0, 0] }, ref: flatRef(100) },
@@ -1154,9 +1155,23 @@ function probeToneEqualizer(eng: Engine) {
   const shadowsLocal = probeStage(eng, ['stages/toneequalizer.glsl'], 'stageToneEqualizer(c, vec2(0.5))', dark, {
     local: { uniforms: { ...lift(100), uTeqLocal: 1, uTeqTex: 4, uTeqAtlas: [1, 0.5, 1, 0.5] }, ref: (c: Vec3) => shadowLiftRgb(c, ga * shadowLevel(c) + gb, shadowFactors(100)) },
   });
+  // Highlights processing 3 (highlightllf.ts), alone and with Shadows in the same instance, over
+  // greys, bright colours and scene light above display white, per pixel and through the guide.
+  const bright: Vec3[] = [[0.18, 0.18, 0.18], [0.5, 0.5, 0.5], [1.2, 0.9, 0.6], [3, 3, 3], [0.8, 0.3, 0.1], [0.1, 0.4, 0.9], [6, 5, 4], [0.03, 0.03, 0.03], ...COLOURS];
+  const analysis: ToneAnalysis = [-8, -3, -1, 0]; // white +3.25 stops re grey: the ease and the photo-wide pull both act
+  const both = (s: number, h: number) => { const f = localToneFactors(s, h, analysis); return { uTeqOn: 1, uToneOn: 0, uTeqLegacy: 0, uTeqTiles: 1, uShadowLift: s / 100, uHighlightPull: -h / 100, uLocalToneF0: f.slice(0, 4), uLocalToneF1: f.slice(4, 8) }; };
+  const bothRef = (s: number, h: number, guide = false) => (c: Vec3) => shadowLiftRgb(c, guide ? ga * shadowLevel(c) + gb : shadowLevel(c), localToneFactors(s, h, analysis));
+  const highlightsPerPixel = probeStage(eng, ['stages/toneequalizer.glsl'], 'stageToneEqualizer(c, vec2(0.5))', bright, {
+    full: { uniforms: { ...both(0, -100), uTeqLocal: 0, uTeqAtlas: [1, 1, 0, 0] }, ref: bothRef(0, -100) },
+    part: { uniforms: { ...both(0, -40), uTeqLocal: 0, uTeqAtlas: [1, 1, 0, 0] }, ref: bothRef(0, -40) },
+    withShadows: { uniforms: { ...both(70, -100), uTeqLocal: 0, uTeqAtlas: [1, 1, 0, 0] }, ref: bothRef(70, -100) },
+  });
+  const highlightsLocal = probeStage(eng, ['stages/toneequalizer.glsl'], 'stageToneEqualizer(c, vec2(0.5))', bright, {
+    local: { uniforms: { ...both(0, -100), uTeqLocal: 1, uTeqTex: 4, uTeqAtlas: [1, 0.5, 1, 0.5] }, ref: bothRef(0, -100, true) },
+  });
   gl.deleteTexture(tex2);
   const shadowsMap = probeShadowMap(eng);
-  return { perPixel, local, shadowsPerPixel, shadowsLocal, shadowsMap };
+  return { perPixel, local, shadowsPerPixel, shadowsLocal, highlightsPerPixel, highlightsLocal, shadowsMap };
 }
 
 /** Shadows' base on the GPU (shadowmap.ts) against shadowBase and shadowGuide, on a synthetic map:

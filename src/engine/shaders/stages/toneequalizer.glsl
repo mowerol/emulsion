@@ -13,8 +13,9 @@
 // edge-aware brightness map, for the Shadows and Highlights sliders.
 // Adaptive negative Blacks is Emulsion endpoint policy; positive Blacks stays in tone.glsl's
 // darktable sigmoid. No custom positive black-floor offset is applied here.
-// Shadows processing 3 (stageShadowLift): darktable's tone equalizer bands read at a local
-// Laplacian base; its sources and deviations are in src/engine/shadowllf.ts, which it mirrors.
+// Shadows and Highlights processing 3 (stageLocalTone): darktable's tone equalizer bands read at a
+// local Laplacian base; sources and deviations are in src/engine/shadowllf.ts and highlightllf.ts,
+// which it mirrors.
 
 // 1 when Shadows or Highlights is set.
 uniform float uTeqOn;
@@ -27,7 +28,7 @@ uniform vec4 uToneCurve[32];
 uniform float uTeqLocal;
 // Blurred maps: .r mean brightness, .g mean of brightness squared. An atlas of uTeqTiles maps
 // side by side: tile 0 the photo's instance, then the masked instances' (masks.glsl). Below them,
-// Shadows' base guide (.rg: a, b; shadowmap.ts). uTeqAtlas: the tiles' width and height, then the
+// the local tone base's guide (.rg: a, b; shadowmap.ts), for Shadows and Highlights processing 3. uTeqAtlas: the tiles' width and height, then the
 // gain map's, as fractions of the atlas.
 uniform sampler2D uTeqTex;
 uniform float uTeqTiles;
@@ -38,11 +39,12 @@ uniform vec4 uTeqF1;
 // x: exposure boost, y: feathering, z: 2 sigma^2 of the band Gaussians
 uniform vec3 uTeqParams;
 
-// Shadows processing 3: on above 0 (the amount is in the band factors below).
+// Shadows and Highlights processing 3: their amounts, on above 0 (the amounts are in the factors).
 uniform float uShadowLift;
-// The band factors for the amount (shadowllf.ts shadowFactors).
-uniform vec4 uShadowF0;
-uniform vec4 uShadowF1;
+uniform float uHighlightPull;
+// Their shared instance's band factors (highlightllf.ts localToneFactors).
+uniform vec4 uLocalToneF0;
+uniform vec4 uLocalToneF1;
 
 const float TEQ_MIN_FLOAT = 1.52587890625e-05; // 2^-16
 const float SHADOW_GREY = -2.473931188332412; // log2(0.18)
@@ -101,39 +103,40 @@ float adaptiveToneGain(float lum) {
   return exp2(mix(a, b, p - float(i)));
 }
 
-// Luminance (Rec.2020 Y) in stops re grey: the brightness the Shadows base is made of.
+// Luminance (Rec.2020 Y) in stops re grey: the brightness the local tone base is made of.
 float shadowBrightness(vec3 x) {
   return log2(max(dot(x, vec3(0.2627, 0.6780, 0.0593)), TEQ_MIN_FLOAT)) - SHADOW_GREY;
 }
 
-// darktable's band curve (its Gaussians and factors) at base level b (stops re grey), as a lift in
+// darktable's band curve (its Gaussians and factors) at base level b (stops re grey), as a change in
 // stops, within +-3 EV (shadowllf.ts shadowBandLift).
-float shadowBandLift(float b) {
+float localBandLift(float b) {
   float ev = clamp(b + SHADOW_GREY - 1.57, -8.0, 0.0);
   float r = 0.0;
   for (int i = 0; i < 8; i++) {
     float c = (-56.0 + 8.0 * float(i)) / 7.0;
-    float f = i < 4 ? uShadowF0[i] : uShadowF1[i - 4];
+    float f = i < 4 ? uLocalToneF0[i] : uLocalToneF1[i - 4];
     r += exp(-(ev - c) * (ev - c) / 4.0) * f;
   }
   return log2(clamp(r, 0.125, 8.0));
 }
 
-// Shadows processing 3: the band lift at the pixel's base (its guide from the map; the pixel's own
-// level without one), as one multiplier on the sRGB-encoded channels (shadowllf.ts shadowLiftRgb).
-vec3 stageShadowLift(vec3 x, vec2 uv) {
+// Shadows and Highlights processing 3: the band change at the pixel's base (its guide from the map;
+// the pixel's own level without one), as one multiplier on the sRGB-encoded channels (shadowllf.ts
+// shadowLiftRgb).
+vec3 stageLocalTone(vec3 x, vec2 uv) {
   float q = shadowBrightness(x);
   vec2 ab = uTeqLocal > 0.5 && uTeqAtlas.w > 0.0 ? shadowGuideAt(uv) : vec2(1.0, 0.0);
   float b = ab.x * q + ab.y;
   float v = exp2(b + SHADOW_GREY);
-  float ratio = srgbOetf(vec3(v * exp2(shadowBandLift(b)))).r / max(srgbOetf(vec3(v)).r, 1e-12);
+  float ratio = srgbOetf(vec3(v * exp2(localBandLift(b)))).r / max(srgbOetf(vec3(v)).r, 1e-12);
   return max(srgbEotf(srgbOetf(max(x, vec3(0.0))) * ratio), vec3(0.0));
 }
 
 vec3 stageToneEqualizer(vec3 x, vec2 uv) {
   if (uTeqOn < 0.5) return x;
   float lum = teqGuide(x, uv, 0.0);
-  if (uShadowLift > 0.0) x = stageShadowLift(x, uv);
+  if (uShadowLift > 0.0 || uHighlightPull > 0.0) x = stageLocalTone(x, uv);
   if (uToneOn < 0.5) return uTeqLegacy > 0.5 ? x * teqCorrection(lum, uTeqF0, uTeqF1) : x;
   float gain = uToneOn > 0.5 ? adaptiveToneGain(lum) : 1.0;
   if (uTeqLegacy > 0.5) gain *= teqCorrection(lum, uTeqF0, uTeqF1);

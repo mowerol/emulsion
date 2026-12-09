@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Recipe to shader uniforms. Pure, so it can be tested without a GPU.
 
-import { shadowFactors } from './shadowllf';
+import { localToneFactors } from './highlightllf';
 import { STOCK, type Mat3 } from '../film/stocks';
 import { fujiShiftMatrix } from '../film/fujirecipe';
 import { effectiveWb, fujiWhiteBalanceMatrix, type CameraWhites } from '../film/fujilooks';
@@ -140,10 +140,13 @@ export function developUniforms(recipe: Recipe | null, ctx: RenderContext): Unif
     uFilmStructure: 0,
     uToneOn: 0,
     uTeqLegacy: 0,
+    // Shadows and Highlights processing 3 (shadowllf.ts, highlightllf.ts): their amounts (0 to 1), and
+    // their shared instance's band factors, which the engine refits to the photo's analysis.
     uShadowLift: 0,
-    uShadowF0: [0, 0, 0, 0],
-    uShadowF1: [0, 0, 0, 0],
-    // The tone equalizer atlas's layout (engine toneEqualizerMap): no Shadows gain map by default.
+    uHighlightPull: 0,
+    uLocalToneF0: [0, 0, 0, 0],
+    uLocalToneF1: [0, 0, 0, 0],
+    // The tone equalizer atlas's layout (engine toneEqualizerMap): no local tone base by default.
     uTeqAtlas: [1, 1, 0, 0],
     uToneControls: [0, 0, 0, 0],
     uToneCurve: new Array<number>(128).fill(0),
@@ -178,7 +181,11 @@ export function developUniforms(recipe: Recipe | null, ctx: RenderContext): Unif
   const wb = shift && photoWb ? mulMat(shift, photoWb) : shift ?? photoWb;
   const wbMat = wb ? columnMajor(wb) : IDENTITY;
 
-  const legacyHighlights = recipe.highlights !== 0 && recipe.toneVersions?.highlights !== 2;
+  const highlightsVersion = recipe.toneVersions?.highlights;
+  const legacyHighlights = recipe.highlights !== 0 && highlightsVersion !== 2 && highlightsVersion !== 3;
+  // Highlights processing 3 pulls down through the local stage (highlightllf.ts); its positive values
+  // keep processing 2's curve.
+  const highlights3 = highlightsVersion === 3 ? Math.min(recipe.highlights, 0) : 0;
   const teq = legacyHighlights ? bandFactors(bandGains(recipe.highlights)) : [0, 0, 0, 0, 0, 0, 0, 0];
   const cb = colorBalanceParams(recipe.contrast, recipe.vibrance, recipe.saturation, legacyShadowValue(recipe.shadows, recipe.toneVersions));
   // A custom look's hidden settings, scaled by its Amount.
@@ -191,7 +198,7 @@ export function developUniforms(recipe: Recipe | null, ctx: RenderContext): Unif
   const shadowLift = Math.max(shadows3, 0) / 100;
   const tone: ToneControls = {
     shadows: (photoShadows === 2 ? recipe.shadows : 0) + (profile?.adaptiveShadowsVersion === 3 ? 0 : lookShadows) + Math.min(shadows3, 0),
-    highlights: recipe.toneVersions?.highlights === 2 ? recipe.highlights : 0,
+    highlights: highlightsVersion === 2 ? recipe.highlights : highlightsVersion === 3 ? Math.max(recipe.highlights, 0) : 0,
     blacks: recipe.toneVersions?.blacks === 2 ? recipe.blacks : 0,
     whites: recipe.toneVersions?.whites === 2 ? recipe.whites : 0,
   };
@@ -216,11 +223,12 @@ export function developUniforms(recipe: Recipe | null, ctx: RenderContext): Unif
     uCompare: 0,
     uExposure: recipe.exposure,
     uCurveOn: isIdentity(recipe.curve) && (isIdentity(profile?.curve ?? null) || recipe.lookAmount === 0) ? 0 : 1,
-    uTeqOn: legacyHighlights || toneOn || shadowLift > 0 ? 1 : 0,
+    uTeqOn: legacyHighlights || toneOn || shadowLift > 0 || highlights3 < 0 ? 1 : 0,
     uTeqLegacy: legacyHighlights ? 1 : 0,
     uToneOn: toneOn ? 1 : 0,
     uShadowLift: shadowLift,
-    ...(() => { const f = shadowFactors(shadowLift * 100); return { uShadowF0: f.slice(0, 4), uShadowF1: f.slice(4, 8) }; })(),
+    uHighlightPull: highlights3 < 0 ? -highlights3 / 100 : 0,
+    ...(() => { const f = localToneFactors(shadowLift * 100, highlights3, DEFAULT_TONE_ANALYSIS); return { uLocalToneF0: f.slice(0, 4), uLocalToneF1: f.slice(4, 8) }; })(),
     uToneControls: [tone.shadows, tone.highlights, tone.blacks, tone.whites],
     uToneCurve: transform.curve,
     uToneBlack: transform.black,

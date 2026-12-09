@@ -25,9 +25,17 @@ it('keeps a saved adaptive Blacks edit and moves Blacks to RawTherapee processin
   expect(cleared.toneVersions?.blacks).toBe(3);
   expect(withSlider(cleared, 'blacks', -60).toneVersions?.blacks).toBe(3);
   expect(normalizeRecipe(JSON.parse(JSON.stringify({ ...cleared, blacks: -60 })))!.toneVersions?.blacks).toBe(3);
-  // Processing 3 exists for Shadows (the local lift) and Blacks, not for Highlights or Whites.
+  // Processing 3 exists for Shadows and Highlights (the local stage) and Blacks, not for Whites.
   expect(normalizeRecipe({ shadows: 20, toneVersions: { shadows: 3 } })!.toneVersions).toEqual({ shadows: 3 });
-  expect(normalizeRecipe({ highlights: 20, toneVersions: { highlights: 3, whites: 3 } })!.toneVersions).toBeUndefined();
+  expect(normalizeRecipe({ highlights: 20, toneVersions: { highlights: 3, whites: 3 } })!.toneVersions).toEqual({ highlights: 3 });
+});
+
+it('keeps a saved Highlights processing 2 edit and moves to processing 3 once cleared', () => {
+  expect(defaultRecipe().toneVersions?.highlights).toBe(3);
+  const old = normalizeRecipe({ highlights: -60, toneVersions: { highlights: 2 } })!;
+  expect(withSlider(old, 'highlights', -80).toneVersions?.highlights).toBe(2);
+  const cleared = withSlider(old, 'highlights', 0);
+  expect(withSlider(cleared, 'highlights', -40).toneVersions?.highlights).toBe(3);
 });
 
 it('gives Blacks a −100…+100 slider and keeps older edits saved up to +200', () => {
