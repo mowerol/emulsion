@@ -1,5 +1,17 @@
 use std::path::Path;
 
+/// darktable's RCD demosaic (vendor/darktable-demosaic), called from raw_shim.cpp. It is C, built on
+/// its own after LibRaw so the linker finds it, with LibRaw's OpenMP setting.
+fn build_rcd(openmp: Option<&Path>) {
+    let mut build = cc::Build::new();
+    build.file("vendor/darktable-demosaic/demosaic.c").std("c11").opt_level(3).debug(false).warnings(false);
+    if let Some(include) = openmp {
+        build.flag("-Xpreprocessor").flag("-fopenmp").include(include);
+    }
+    build.compile("darktable_demosaic");
+    println!("cargo:rerun-if-changed=vendor/darktable-demosaic");
+}
+
 /// Compile the vendored LibRaw and our shim into one static library. LibRaw is
 /// always optimised: an unoptimised demosaic takes many seconds per photo.
 fn build_libraw() {
@@ -55,6 +67,7 @@ fn build_libraw() {
                 .define("LIBRAW_FORCE_OPENMP", None);
             // Emit the runtime after libraw so the static archive's references resolve.
             build.compile("libraw");
+            build_rcd(Some(&prefix.join("include")));
             // Search a folder holding only the archive: beside Homebrew's libomp.dylib, the
             // linker picked the dylib for test binaries, which shuts down differently from
             // the app's static runtime (see raw::openmp_root) and hid its crash from tests.
@@ -72,9 +85,11 @@ fn build_libraw() {
         } else {
             println!("cargo:warning=LibRaw is single-threaded; install libomp (brew install libomp) for parallel RAW decoding");
             build.compile("libraw");
+            build_rcd(None);
         }
     } else {
         build.compile("libraw");
+        build_rcd(None);
     }
 
 

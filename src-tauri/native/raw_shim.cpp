@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// A narrow C interface over LibRaw for raw.rs. LibRaw demosaics and white
-// balances; the colour conversion is left to Rust so it can be tested there.
+// A narrow C interface over LibRaw for raw.rs. LibRaw white balances and demosaics
+// (Bayer sensors with darktable's RCD, below); the colour conversion is left to Rust
+// so it can be tested there.
 
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -9,6 +11,98 @@
 
 #include <ctime>
 #include "libraw/libraw.h"
+
+extern "C" void emu_rcd_demosaic(float *out, const float *in, int width, int height, uint32_t filters,
+                                 float scaler);
+
+// Full-size decodes demosaic 3-colour Bayer data with darktable's RCD (Ratio Corrected Demosaicing,
+// vendor/darktable-demosaic, darktable's default) in place of LibRaw's AHD. Measured on OM-3 and ZV-1
+// frames against ground truth binned from real mosaics, it beat AHD on every frame: about 0.8 dB less
+// error, 6% less false colour, a third to half less invented high-frequency energy, and more fine
+// texture kept, with every measured sample unchanged (maximum-detail research, Stage 2, 2026-12-14).
+// It runs through LibRaw's own demosaic hook, so black, white balance, clipping and output stay LibRaw's.
+// LibRaw calls the hook before making its own choice, so everything RCD doesn't cover keeps that choice
+// (dcraw_process.cpp, quality 2 + !fuji_width): VNG for 4-colour and irregular patterns, PPG for Fuji
+// SuperCCD. X-Trans has its own hook, left unset, and half-size previews have no demosaic step.
+class EmuRaw : public LibRaw {
+public:
+  EmuRaw() : LibRaw(0) { callbacks.interpolate_bayer_cb = interpolate_bayer; }
+  // Set when RCD's buffers could not be allocated; the decode then fails as out of memory.
+  bool out_of_memory = false;
+
+private:
+  static void interpolate_bayer(void *data) { static_cast<EmuRaw *>(static_cast<LibRaw *>(data))->interpolate(); }
+
+  void interpolate() {
+    const int colors = imgdata.idata.colors;
+    int real_colors = colors, bad_bayer = 0;
+    for (int r = 0; r < 4; r++)
+      for (int c = 0; c < 8; c++) {
+        real_colors = COLOR(r, c) + 1 > real_colors ? COLOR(r, c) + 1 : real_colors;
+        bad_bayer += FC(r, c) == FC(r + 1, c);
+        bad_bayer += FC(r, c) == FC(r, c + 1);
+      }
+    if (colors > 3 || real_colors > 3 || bad_bayer)
+      vng_interpolate();
+    else if (libraw_internal_data.internal_output_params.fuji_width)
+      ppg_interpolate();
+    else
+      rcd();
+  }
+
+  // darktable's units: white-balanced values with white at 1 before white balance, and the largest
+  // white-balance multiplier as RCD's scaler (dt_iop_get_processed_maximum). LibRaw's image is that
+  // times 65535 (its multipliers are normalised to the smallest), so in = image / 65535 and the scaler is
+  // the largest normalised multiplier; the result goes back as round(65535 x out), clipped to 16 bits.
+  // Like darktable's demosaic.c when memory is short, it runs in strips of rows that overlap by more
+  // than RCD's border and keeps each strip's middle, which gives the same pixels as one pass: a 102 MP
+  // frame would otherwise need 2 GB of floats. Strip starts are multiples of 8, the period of LibRaw's
+  // filters pattern, so each strip reads the pattern from its own first row.
+  void rcd() {
+    const int width = imgdata.sizes.iwidth, height = imgdata.sizes.iheight;
+    const uint32_t filters = imgdata.idata.filters;
+    const float *mul = imgdata.color.pre_mul;
+    const float scaler = mul[0] > mul[1] ? (mul[0] > mul[2] ? mul[0] : mul[2]) : (mul[1] > mul[2] ? mul[1] : mul[2]);
+    const int valid = 512, overlap = 16;
+    const size_t rows = (size_t)valid + 2 * overlap;
+    float *in = new (std::nothrow) float[rows * width];
+    float *out = new (std::nothrow) float[rows * width * 4];
+    if (!in || !out) {
+      delete[] in;
+      delete[] out;
+      out_of_memory = true;
+      return;
+    }
+    ushort(*image)[4] = imgdata.image;
+    for (int group = 0; group < height; group += valid) {
+      const int top = group - overlap > 0 ? group - overlap : 0;
+      const int bottom = group + valid + overlap < height ? group + valid + overlap : height;
+      const int strip = bottom - top;
+#ifdef LIBRAW_USE_OPENMP
+#pragma omp parallel for schedule(static)
+#endif
+      for (int row = 0; row < strip; row++)
+        for (int col = 0; col < width; col++)
+          in[(size_t)row * width + col] = image[(size_t)(top + row) * width + col][FC(top + row, col)] / 65535.0f;
+      emu_rcd_demosaic(out, in, width, strip, filters, scaler);
+      const int last = group + valid < height ? group + valid : height;
+#ifdef LIBRAW_USE_OPENMP
+#pragma omp parallel for schedule(static)
+#endif
+      for (int row = group; row < last; row++)
+        for (int col = 0; col < width; col++) {
+          const float *px = out + ((size_t)(row - top) * width + col) * 4;
+          ushort *dst = image[(size_t)row * width + col];
+          for (int c = 0; c < 3; c++) {
+            const long v = lrintf(px[c] * 65535.0f);
+            dst[c] = (ushort)(v < 0 ? 0 : v > 65535 ? 65535 : v);
+          }
+        }
+    }
+    delete[] in;
+    delete[] out;
+  }
+};
 
 extern "C" {
 
@@ -238,7 +332,7 @@ int emu_raw_decode(const char *path, int half, EmuRawInfo *info, void **out, con
     ~DecodeThreads() { omp_set_num_threads(previous); }
   } threads(half != 0);
 #endif
-  LibRaw *raw = new (std::nothrow) LibRaw(0);
+  EmuRaw *raw = new (std::nothrow) EmuRaw();
   if (!raw) return LIBRAW_UNSUFFICIENT_MEMORY;
   libraw_output_params_t &p = raw->imgdata.params;
   p.output_color = 0;  // stay in camera space
@@ -268,7 +362,8 @@ int emu_raw_decode(const char *path, int half, EmuRawInfo *info, void **out, con
     delete raw;
     return rc;
   }
-  if ((rc = raw->dcraw_process()) != LIBRAW_SUCCESS) {
+  if ((rc = raw->dcraw_process()) == LIBRAW_SUCCESS && raw->out_of_memory) rc = LIBRAW_UNSUFFICIENT_MEMORY;
+  if (rc != LIBRAW_SUCCESS) {
     set_error(err, errlen, "process", rc);
     delete raw;
     return rc;
