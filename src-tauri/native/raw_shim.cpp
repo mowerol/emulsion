@@ -76,6 +76,10 @@ struct EmuRawMosaic {
   float white;
   // LibRaw's daylight multipliers (pre_mul) for red, green, blue.
   float pre_mul[3];
+  // Black level of each pattern cell, as LibRaw subtracts it: black, plus the cell's channel's cblack
+  // (the second green of a Bayer pattern has its own, cblack[3]), plus the cblack[6...] pattern.
+  // black[] above gives the first green's for both greens.
+  float black_cell[6][6];
 };
 
 static void set_error(char *err, size_t len, const char *what, int code) {
@@ -390,6 +394,23 @@ int emu_raw_mosaic(const char *path, EmuRawMosaic *m, unsigned short **data, cha
     m->black[k] = (float)(c.black + c.cblack[k]);
     m->pre_mul[k] = c.pre_mul[k];
   }
+  // A black pattern that doesn't repeat within the colour pattern can't be given per cell; it then
+  // adds its mean, as LibRaw's black-level statistics do (colordata.cpp).
+  const unsigned pr = c.cblack[4], pc = c.cblack[5];
+  const bool tiles = pr && pc && m->pattern_size % pr == 0 && m->pattern_size % pc == 0;
+  float pattern_mean = 0;
+  if (pr && pc && !tiles) {
+    for (unsigned k = 0; k < pr * pc && k < 4096; k++) pattern_mean += c.cblack[6 + k];
+    pattern_mean /= pr * pc;
+  }
+  for (int i = 0; i < 6; i++)
+    for (int j = 0; j < 6; j++) {
+      const int ch = raw->COLOR(i, j);
+      float b = (float)(c.black + c.cblack[ch >= 0 && ch < 4 ? ch : 0]);
+      if (tiles) b += c.cblack[6 + (i % pr) * pc + j % pc];
+      else b += pattern_mean;
+      m->black_cell[i][j] = b;
+    }
   m->white = (float)c.maximum;
   unsigned short *out = static_cast<unsigned short *>(malloc(sizeof(unsigned short) * s.width * s.height));
   if (!out) {
