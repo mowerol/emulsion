@@ -1,7 +1,8 @@
 // Copyright (c) 2019 Ingo Weyrich (heckflosse67@gmx.de)
 // Ported from RawTherapee rtengine/capturesharpening.cc (calcRadiusBayer, calcRadiusXtrans,
 // buildClipMaskBayer, buildClipMaskXtrans) and the raw scaling of rtengine/rawimagesource.cc
-// (calculate_scale_mul) at commit b2ee504c47e5e6d5e054395aa12bf1fe43bd1c3c.
+// (calculate_scale_mul, and the scaling in scaleColors: black and scale per channel, the second green
+// of a Bayer pattern being a fourth channel, clamped at 0) at commit b2ee504c47e5e6d5e054395aa12bf1fe43bd1c3c.
 // Translated from C++ to Rust; the raw data comes from LibRaw's unpacked mosaic.
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! What RawTherapee's capture sharpening reads from the raw sensor data before
@@ -21,6 +22,7 @@ struct EmuRawMosaic {
     black: [f32; 3],
     white: f32,
     pre_mul: [f32; 3],
+    black_cell: [[f32; 6]; 6],
 }
 
 unsafe extern "C" {
@@ -61,7 +63,7 @@ impl Mosaic {
 /// Read and scale the raw mosaic of a Bayer or X-Trans file.
 pub fn mosaic(path: &Path) -> Result<Mosaic, String> {
     let cpath = std::ffi::CString::new(path.to_string_lossy().as_bytes()).map_err(|_| "bad path".to_string())?;
-    let mut m = EmuRawMosaic { width: 0, height: 0, flip: 0, pattern_size: 0, pattern: [[0; 6]; 6], black: [0.0; 3], white: 0.0, pre_mul: [0.0; 3] };
+    let mut m = EmuRawMosaic { width: 0, height: 0, flip: 0, pattern_size: 0, pattern: [[0; 6]; 6], black: [0.0; 3], white: 0.0, pre_mul: [0.0; 3], black_cell: [[0.0; 6]; 6] };
     let mut data: *mut u16 = std::ptr::null_mut();
     let mut err = [0 as c_char; 256];
     crate::raw::openmp_root();
@@ -71,21 +73,32 @@ pub fn mosaic(path: &Path) -> Result<Mosaic, String> {
     }
     let (w, h) = (m.width as usize, m.height as usize);
     let raw = unsafe { std::slice::from_raw_parts(data, w * h) };
-    // calculate_scale_mul, with LibRaw's daylight multipliers as RawTherapee's pre_mul.
+    let out = scaled(&m, raw);
+    unsafe { emu_raw_free_mosaic(data) };
+    Ok(out)
+}
+
+/// calculate_scale_mul and scaleColors, with LibRaw's daylight multipliers as RawTherapee's pre_mul and
+/// each pattern cell's own black, so a second green with its own black is its own channel.
+fn scaled(m: &EmuRawMosaic, raw: &[u16]) -> Mosaic {
+    let (w, h) = (m.width as usize, m.height as usize);
     let pre = if m.pre_mul.iter().all(|v| *v > 0.0) { m.pre_mul } else { [1.0; 3] };
     let max_pre = pre.iter().cloned().fold(0.0f32, f32::max);
-    let scale: [f32; 3] = std::array::from_fn(|c| pre[c] / max_pre * 65535.0 / (m.white - m.black[c]));
     let size = m.pattern_size as usize;
+    let black = &m.black_cell;
+    let scale: [[f32; 6]; 6] = std::array::from_fn(|i| std::array::from_fn(|j| {
+        pre[m.pattern[i][j] as usize] / max_pre * 65535.0 / (m.white - black[i][j])
+    }));
     let mut out = vec![0f32; w * h];
     for row in 0..h {
         for col in 0..w {
-            let c = m.pattern[row % size][col % size] as usize;
-            out[row * w + col] = (raw[row * w + col] as f32 - m.black[c]) * scale[c];
+            let (i, j) = (row % size, col % size);
+            out[row * w + col] = (raw[row * w + col] as f32 - black[i][j]).max(0.0) * scale[i][j];
         }
     }
-    unsafe { emu_raw_free_mosaic(data) };
-    let white = std::array::from_fn(|c| (m.white - m.black[c]) * scale[c]);
-    Ok(Mosaic { w, h, flip: m.flip, size, pattern: m.pattern, data: out, white })
+    // The clip level, the same for every cell of a colour: (white - black) x scale.
+    let white = std::array::from_fn(|c| pre[c] / max_pre * 65535.0);
+    Mosaic { w, h, flip: m.flip, size, pattern: m.pattern, data: out, white }
 }
 
 /// The radius to deconvolve: RawTherapee's calcRadiusBayer or calcRadiusXtrans, capped at 2.
@@ -294,6 +307,32 @@ impl Info {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The second green is its own channel: its black is subtracted at its sites (the OM-3's is 255 against
+    /// 254 for the first), and anything below black is 0, as RawTherapee's scaleColors does.
+    #[test]
+    fn each_site_loses_its_own_black() {
+        // RGGB: row 0 R G1, row 1 G2 B.
+        let mut pattern = [[0u8; 6]; 6];
+        let mut black_cell = [[0f32; 6]; 6];
+        for i in 0..6 {
+            for j in 0..6 {
+                pattern[i][j] = match (i % 2, j % 2) { (0, 0) => 0, (1, 1) => 2, _ => 1 };
+                black_cell[i][j] = if (i % 2, j % 2) == (1, 0) { 255.0 } else { 254.0 };
+            }
+        }
+        let m = EmuRawMosaic {
+            width: 2, height: 2, flip: 0, pattern_size: 2, pattern, black: [254.0; 3], white: 4095.0,
+            pre_mul: [2.0, 1.0, 1.5], black_cell,
+        };
+        let s = scaled(&m, &[1254, 354, 355, 200]);
+        let unit = |c: usize, black: f32| [2.0f32, 1.0, 1.5][c] / 2.0 * 65535.0 / (4095.0 - black);
+        assert_eq!(s.data[0], 1000.0 * unit(0, 254.0));
+        assert_eq!(s.data[1], 100.0 * unit(1, 254.0));
+        assert_eq!(s.data[2], 100.0 * unit(1, 255.0));
+        assert_eq!(s.data[3], 0.0);
+        assert_eq!(s.white[0], 65535.0);
+    }
 
     /// Real capture metadata for the browser export regression; no app/catalog required.
     #[test]
