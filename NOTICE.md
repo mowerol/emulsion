@@ -79,6 +79,13 @@ Template:
 - Changes: <for example, "translated from C to GLSL; parameters mapped to Emulsion's recipe">
 -->
 
+### Demosaicing (RCD), from darktable
+- Upstream: https://github.com/darktable-org/darktable, `src/iop/demosaicing/rcd.c` and `src/iop/demosaicing/ppg.c`, with FC, FCNxtrans, CLIP, sqrf and mixf from `src/develop/imageop_math.h` and `src/common/math.h`, commit 1c31bf32c665a26a3f92757c36a80e4e5cf44a6d
+- Licence: GPL-3.0-or-later
+- Copyright: Copyright (C) 2010-2026 darktable developers. RCD (Ratio Corrected Demosaicing) by Luis Sanz Rodríguez (https://github.com/LuisSR/RCD-Demosaicing, GPL-3.0); tiling by Ingo Weyrich; optimised by Luis Sanz Rodríguez, Ingo Weyrich and Hanno Schwalm
+- Ported to: `src-tauri/vendor/darktable-demosaic` (the two files unchanged), called from `src-tauri/native/raw_shim.cpp`
+- Changes: none to the algorithm. It replaces LibRaw's AHD through LibRaw's demosaic hook for 3-colour Bayer data at full size, so LibRaw's black, white balance, clipping and output are kept; 4-colour, irregular and Fuji SuperCCD patterns keep LibRaw's own choice and X-Trans is untouched. Values are passed in darktable's units (white-balanced, white at 1 before white balance, the largest multiplier as the scaler) and returned to 16 bits by rounding. It runs in overlapping strips of rows, as darktable's `demosaic.c` does when memory is short, which gives the same pixels as one pass. Chosen over AHD on measurements: on OM-3 and ZV-1 frames against ground truth binned from the real mosaics, lower error on every frame, less false colour and less invented high-frequency detail, every measured sample unchanged
+
 ### RAW noise reduction, from darktable and RawNIND
 - Upstream: https://github.com/darktable-org/darktable, `src/common/ai/restore_raw_linear.c` and `restore_common.h`, commit 0c67b465033205c46735c5a194f2b23d55e68363
 - Licence: GPL-3.0-or-later (darktable code); RawNIND model package GPL-3.0, with pretrained weights dual licensed GPL3 / CC-BY-4.0 by the author

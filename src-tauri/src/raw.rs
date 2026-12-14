@@ -686,6 +686,35 @@ pub fn embedded_preview(path: &Path) -> Result<DynamicImage, String> {
 mod tests {
     use super::*;
 
+    unsafe extern "C" {
+        fn emu_rcd_demosaic(out: *mut f32, input: *const f32, width: c_int, height: c_int, filters: u32, scaler: f32);
+    }
+
+    /// darktable's RCD as raw_shim.cpp runs it on a Bayer mosaic of 16-bit values: every measured sample
+    /// comes back as it was, and a grey stays grey.
+    #[test]
+    fn rcd_keeps_measured_samples_and_grey() {
+        let (w, h, filters) = (64usize, 48usize, 0x9494_9494u32); // RGGB
+        let fc = |r: usize, c: usize| (filters >> ((((r << 1) & 14) + (c & 1)) << 1) & 3) as usize;
+        let mut seed = 1u32;
+        let mut random = || { seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223); (seed >> 16) as u16 };
+        let values: Vec<u16> = (0..w * h).map(|_| random()).collect();
+        let input: Vec<f32> = values.iter().map(|&v| v as f32 / 65535.0).collect();
+        let mut out = vec![0f32; w * h * 4];
+        unsafe { emu_rcd_demosaic(out.as_mut_ptr(), input.as_ptr(), w as c_int, h as c_int, filters, 2.1) };
+        for r in 0..h {
+            for c in 0..w {
+                let got = (out[(r * w + c) * 4 + fc(r, c)] * 65535.0).round();
+                assert_eq!(got, values[r * w + c] as f32, "sample at {r},{c}");
+            }
+        }
+        let grey = vec![0.25f32; w * h];
+        unsafe { emu_rcd_demosaic(out.as_mut_ptr(), grey.as_ptr(), w as c_int, h as c_int, filters, 1.0) };
+        for px in out.chunks(4) {
+            for v in &px[..3] { assert!((v - 0.25).abs() < 1e-6, "{px:?}"); }
+        }
+    }
+
     #[test]
     fn fuji_dr_gain_uses_the_selected_mode_and_preserves_other_sources() {
         let mut info = EmuRawInfo::empty();
