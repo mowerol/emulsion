@@ -76,6 +76,7 @@ import { ProfiledDenoiser, tilesFor } from '../../src/engine/denoisegpu';
 import { NoiseReductionControls, ProfiledDenoiseControls } from '../../src/ui/NoiseReduction';
 import { LOG_GAMMAS, clarityParams, clarityScale, lightness, localLaplacian, withLightness } from '../../src/engine/locallaplacian';
 import { unsharpMask, usmParams } from '../../src/engine/usm';
+import { CONTRAST_FLOOR, strandDetail, strandPixel } from '../../src/engine/strands';
 import { colorEqualize } from '../../src/engine/colorequal';
 import { equalize, scales } from '../../src/engine/equalizer';
 import { autoContrast, blendMask, deconvolve } from '../../src/engine/capture';
@@ -885,6 +886,29 @@ function probeUsm(eng: Engine) {
       big = Math.max(big, Math.abs(ref.delta.data[k]));
     }
     cases[name] = { delta: dw, mask: mw, largestDelta: big };
+  }
+  return cases;
+}
+
+/** Strand detail (strands.frag) against the reference (strands.ts): both deltas and the final blend. */
+function probeStrands(eng: Engine) {
+  const w = 72, h = 64;
+  const plane = { w, h, data: new Float64Array(w * h) };
+  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++)
+    plane.data[j * w + i] = 0.25 + 0.08 * Math.sin(0.9 * i + 0.35 * j) + 0.03 * Math.sin(2.1 * i - 0.7 * j) + (i > 40 ? 0.1 : 0) + ((i - 20) ** 2 + (j - 44) ** 2 < 7 ? 3 : 0);
+  const cases: Record<string, { faithful: number; matched: number; applied: number; largestDelta: number }> = {};
+  for (const [name, iso, scale] of [['6400', 6400, 1], ['9000', 9000, 1], ['3200 preview', 3200, 0.6], ['1100', 1100, 1], ['200', 200, 1]] as const) {
+    const got = eng.probeStrands(Float32Array.from(plane.data), w, h, iso, scale);
+    const ref = strandDetail(plane, iso, scale);
+    let f = 0, m = 0, a = 0, big = 0;
+    for (let k = 0; k < w * h; k++) {
+      f = Math.max(f, Math.abs(got.faithful[k] - ref.faithful.data[k]));
+      m = Math.max(m, Math.abs(got.matched[k] - ref.matched.data[k]));
+      big = Math.max(big, Math.abs(ref.faithful.data[k]), Math.abs(ref.matched.data[k]));
+      const v = plane.data[k];
+      a = Math.max(a, Math.abs(got.applied[k] - strandPixel([v, v, v], [v, v, v], [1, 0, 0], ref.faithful.data[k], 1, CONTRAST_FLOOR)[0]));
+    }
+    cases[name] = { faithful: f, matched: m, applied: a, largestDelta: big };
   }
   return cases;
 }
@@ -2852,6 +2876,7 @@ try {
   }
   out.clarity = probeClarity(eng);
   out.usm = probeUsm(eng);
+  out.strands = probeStrands(eng);
   out.colorEq = probeColorEq(eng);
   out.mapCache = probeMapCache();
   out.texture = probeTexture(eng);

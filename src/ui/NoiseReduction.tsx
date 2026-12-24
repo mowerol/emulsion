@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { isTauri } from '../backend/api';
 import { defaultRecipe, type Recipe } from '../film/recipe';
-import { CHROMA_ONLY, effectiveProfiled, NOISE_DEFAULTS, NOISE_MODELS, noiseDefaultsFor, noiseModelSupports, PROFILED_OFF, profiledEnabled, RAW_PROFILED_DEFAULT, type NoiseModel, type NoiseReduction, type ProfiledDenoise } from '../film/noisereduction';
+import { CHROMA_ONLY, effectiveProfiled, NOISE_DEFAULTS, NOISE_MODELS, noiseDefaultsFor, noiseModelSupports, PROFILED_OFF, profiledEnabled, RAW_PROFILED_DEFAULT, STRAND_DEFAULT, STRAND_MODELS, type NoiseModel, type NoiseReduction, type ProfiledDenoise } from '../film/noisereduction';
 import { useDragGrouping, ValueInput } from './Panel';
 import type { CameraMetadata } from '../film/profiles';
 import { editActive } from '../library/store';
@@ -51,12 +51,14 @@ export function NoiseReductionControls({ recipe, path, raw, camera, hideAmount =
     const ready = useNoiseModel.getState().models[id].phase === 'ready';
     // A model that isn't downloaded yet turns the reduction off and offers the download,
     // so the photo isn't decoded with a model that cannot run.
+    // Choosing a model with strand detail starts it at the default when the edit has none yet.
+    const strands = STRAND_MODELS.includes(id) && p.strands === undefined ? { strands: STRAND_DEFAULT } : {};
     if (p.enabled && !ready) {
-      change({ model: id, enabled: false });
+      change({ model: id, enabled: false, ...strands });
       setAsked(path);
       void checkNoiseModel(id);
     } else {
-      change({ model: id });
+      change({ model: id, ...strands });
     }
   };
   const download = async () => {
@@ -103,6 +105,14 @@ export function NoiseReductionControls({ recipe, path, raw, camera, hideAmount =
         <div className="track"><LiveRange id="noise-amount" aria-label="Noise reduction amount" min={0} max={100} step={1} value={p.amount} disabled={!p.enabled}
           onPointerDown={() => { drag.current = `noise:${crypto.randomUUID()}`; }} onPointerUp={() => { drag.current = null; }} onPointerCancel={() => { drag.current = null; }}
           onChange={(v) => change({ amount: v })} /></div>
+      </div>}
+      {p.enabled && STRAND_MODELS.includes(p.model) && <div className={`slider${(p.strands ?? 0) > 0 ? ' changed' : ''}`}>
+        <label htmlFor="noise-strands" onDoubleClick={() => change({ strands: 0 })} title="Brings back texture in fur and hair that noise reduction smooths away. 1 is true to the scene, 2 is crisper. Double-click to turn off">Strand detail</label>
+        <ValueInput id="noise-strands" value={p.strands ?? 0} label="Strand detail" display={(p.strands ?? 0).toFixed(2)}
+          onCommit={(text) => { const v = Number(text); if (text.trim() !== '' && Number.isFinite(v)) change({ strands: Math.min(2, Math.max(0, Math.round(v * 20) / 20)) }); }} />
+        <div className="track"><LiveRange id="noise-strands" aria-label="Strand detail" min={0} max={2} step={0.05} value={p.strands ?? 0}
+          onPointerDown={() => { drag.current = `strands:${crypto.randomUUID()}`; }} onPointerUp={() => { drag.current = null; }} onPointerCancel={() => { drag.current = null; }}
+          onChange={(v) => change({ strands: v })} onDoubleClick={() => change({ strands: 0 })} /></div>
       </div>}
       {p.enabled && job?.pending && <p className="hint" role="status">{job.total ? `Reducing noise… ${Math.round(100 * job.done / job.total)}%` : 'Preparing noise reduction…'}</p>}
       {p.enabled && job?.error && !offer && <p className="hint error" role="alert">{job.error}</p>}

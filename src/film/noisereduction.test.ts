@@ -55,14 +55,24 @@ it('offers RawNIND and NoiseTamer, and opens edits saved with a model it does no
   expect(noiseModelSupports('rawnind-linear-v1', 'xtrans')).toBe(true);
 });
 
-it('turning it on starts an OM-3 photo with NoiseTamer, other cameras with RawNIND', () => {
+it('turning it on starts an OM-3 photo with NoiseTamer and strand detail 1, other cameras with RawNIND', () => {
   const om3 = noiseDefaultsFor({ make: 'OM Digital Solutions', model: 'OM-3' });
-  expect(om3).toEqual({ enabled: false, amount: 100, model: 'noisetamer-v1' });
+  expect(om3).toEqual({ enabled: false, amount: 100, model: 'noisetamer-v1', strands: 1 });
   expect(noiseDefaultsFor({ make: 'OLYMPUS', model: 'OM-3 ' }).model).toBe('noisetamer-v1');
   expect(noiseDefaultsFor({ make: 'OM Digital Solutions', model: 'OM-1' })).toEqual(NOISE_DEFAULTS);
   expect(noiseDefaultsFor({ make: 'FUJIFILM', model: 'X-T5' })).toEqual(NOISE_DEFAULTS);
   expect(noiseDefaultsFor(null)).toEqual(NOISE_DEFAULTS);
   expect(NOISE_DEFAULTS.enabled).toBe(false);
+});
+
+it('strand detail travels with noise reduction, only for the model it is fitted for', async () => {
+  const { noiseStrands } = await import('./noisereduction');
+  expect(normalizeNoiseReduction({ enabled: true, amount: 100, model: 'noisetamer-v1', strands: 1.5 })?.strands).toBe(1.5);
+  expect(normalizeNoiseReduction({ enabled: true, amount: 100, model: 'noisetamer-v1', strands: 7 })?.strands).toBe(2);
+  expect(normalizeNoiseReduction({ enabled: true, amount: 100, model: 'noisetamer-v1' })).not.toHaveProperty('strands');
+  expect(noiseStrands({ noiseReduction: { enabled: true, amount: 100, model: 'noisetamer-v1', strands: 1 } })).toBe(1);
+  expect(noiseStrands({ noiseReduction: { enabled: true, amount: 100, model: 'rawnind-linear-v1', strands: 1 } })).toBe(0);
+  expect(noiseStrands({ noiseReduction: { enabled: false, amount: 100, model: 'noisetamer-v1', strands: 1 } })).toBe(0);
 });
 
 it('decodes with hot pixel repair alongside or without the AI model', () => {

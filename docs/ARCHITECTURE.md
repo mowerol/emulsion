@@ -380,7 +380,8 @@ the camera, ISO and the photo's noise (`photo_noise.rs`), runs the program, and 
 the CFA, which a second LibRaw decode demosaics and white-balances. The program stops when Emulsion does. The denoised CFA keeps
 fractions of a raw count: `emu_raw_decode_cfa` scales it with the black and white levels to
 fill LibRaw's 16-bit input, since whole counts left colour patches in near-black shadows. It is Bayer-only; the
-decoder reports the CFA layout and X-Trans files are refused. An OM-3 photo starts with NoiseTamer (`noiseDefaultsFor`); other cameras start with RawNIND. Full-resolution payloads
+decoder reports the CFA layout and X-Trans files are refused. An OM-3 photo starts with NoiseTamer
+and Strand detail 1, Faithful (`noiseDefaultsFor`); other cameras start with RawNIND. Full-resolution payloads
 pack borrowed RGB32F planes directly into their final RGBA16F buffer, avoiding
 float-plane clones. Identity includes canonical source path, size, nanosecond mtime,
 decode version/baseline and the pinned model (or NoiseTamer's version); amount and virtual-copy identity do
@@ -397,6 +398,15 @@ sources, while amount changes only render. Thumbnails, look previews and export
 request the same pair. Export errors instead of substituting an undenoised source.
 The setting is off for legacy/new photos, RAW only, and travels with Detail presets,
 copy/paste, undo/redo and sidecars. The enabled amount starts at 100.
+
+**Strand detail** (`noiseReduction.strands`, 0 to 2, only for NoiseTamer) is
+added in the same cached pass: `StrandDetailGpu` (`engine/strandsgpu.ts`, reference
+`engine/strands.ts`) builds two luminance deltas from the denoised texture once per input, ISO and
+scale (a structure tensor, then seven scales of steered second-derivative filters), and the blend
+adds `amount × (faithful F + matched M)` along each denoised pixel's colour. The slider and Amount
+only redraw that blend; the strand key is part of `noiseMade` and of the capture cache's key. A
+whole 20 MP photo holds about 0.7 GiB while the deltas are built and keeps 80 MiB. A shrunken
+preview leaves out scales finer than 0.45 of its pixels. See NOTICE.md for the method and its fits.
 
 Assets are resolved from `EMULSION_DENOISE_ASSETS`, the in-app download
 (`app_data_dir()/ai-models`: darktable-ai's `rawdenoise-nind` package, `noisetamer-1.0.0`, and the ONNX Runtime

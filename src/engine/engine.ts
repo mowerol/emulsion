@@ -6,7 +6,9 @@ import noiseShader from './shaders/noise.frag.glsl?raw';
 import tileCopyShader from './shaders/tilecopy.frag.glsl?raw';
 import { SpatialTiles, SPATIAL_TILE_PIXELS, SPATIAL_TILE_CORE } from './spatialtiles';
 import { RESAMPLE_MIN_SCALE, resampledSize } from './resample';
-import { effectiveProfiled, noiseEnabled, profiledEnabled } from '../film/noisereduction';
+import { effectiveProfiled, noiseEnabled, noiseStrands, profiledEnabled } from '../film/noisereduction';
+import { StrandDetailGpu } from './strandsgpu';
+import { CONTRAST_FLOOR, strandLuma, strandMix } from './strands';
 import { ProfiledDenoiser, type Tile } from './denoisegpu';
 import { denoiseSetup, domainMatrices, GENERIC_NOISE, wbFromNeutral, type DenoiseSetup } from './denoiseprofile';
 import type { RetouchSpot } from '../film/retouch';
@@ -387,7 +389,8 @@ class Lane {
   dehazeTiled: { input: WebGLTexture; key: string; out: Target } | null = null;
   /** Bounded live colour keeps its working images when the exact preview is rendered. */
   ceDraft: ColorCache | null = null;
-  noiseMade: { input: WebGLTexture; amount: number; out: Target } | null = null;
+  /** The AI blend; `strands` is strand detail's key (strandJob), '' when off. */
+  noiseMade: { input: WebGLTexture; amount: number; strands: string; out: Target } | null = null;
   /** denoise (profiled), after the AI blend: its input, settings key and output. */
   /** `approx`: made smaller during a drag; `live`: made while a pointer was held (capture sharpening waits). */
   profMade: { input: WebGLTexture; key: string; out: Target; approx?: boolean; live?: boolean } | null = null;
@@ -609,6 +612,7 @@ export class Engine {
   /** What the exact lane's developed frame (filmShown.exact) holds, so the settle's last render reuses it. */
   private filmShownKey: string | null = null;
   private denoiser: ProfiledDenoiser | null = null;
+  private strander: StrandDetailGpu | null = null;
   private lensP: Program;
   /** Each spot's last result, so moving one spot does not heal the others again. */
   private retouchCache = new RetouchCache();
@@ -812,6 +816,7 @@ export class Engine {
   relieveMemory() {
     this.gpu.freeSpares();
     this.denoiser?.dispose();
+    this.strander?.dispose();
   }
 
   release(src: Source | null | undefined) {
@@ -1384,7 +1389,7 @@ export class Engine {
     const iterations = this.captureIterations(src, recipe);
     if (!iterations) return null;
     const amount = noiseEnabled(recipe) && src.denoised ? recipe!.noiseReduction!.amount / 100 : 0;
-    return [src.tex, src.capture, src.denoised, amount, iterations, src.w, src.h, this.profiledJob(src, recipe)?.key ?? null] as const;
+    return [src.tex, src.capture, src.denoised, amount, this.strandJob(src, recipe)?.key ?? '', iterations, src.w, src.h, this.profiledJob(src, recipe)?.key ?? null] as const;
   }
 
   private captureInputsMatch(src: Source, recipe: Recipe | null) {
@@ -2446,6 +2451,37 @@ export class Engine {
   }
 
   /**
+   * Probe: strand detail on the GPU for a luminance plane (uploaded as grey camera RGB, luminance
+   * row (1, 0, 0)): both deltas, and the output of the final blend at Amount 1 and strength 1.
+   */
+  probeStrands(y: Float32Array, w: number, h: number, iso: number, scale = 1): { faithful: Float32Array; matched: Float32Array; applied: Float32Array } {
+    const g = this.gpu, gl = g.gl;
+    const src = g.target(w, h, true, true);
+    const rgba = new Float32Array(w * h * 4);
+    y.forEach((v, k) => { rgba[4 * k] = rgba[4 * k + 1] = rgba[4 * k + 2] = v; rgba[4 * k + 3] = 1; });
+    g.scratch();
+    gl.bindTexture(gl.TEXTURE_2D, src.tex);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, w, h, gl.RGBA, gl.FLOAT, rgba);
+    this.strander ??= new StrandDetailGpu(g);
+    this.strander.dispose();
+    const acc = this.strander.detail(src.tex, w, h, iso, scale, [1, 0, 0], CONTRAST_FLOOR);
+    const read = (t: Target) => {
+      const px = new Float32Array(w * h * 4);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, t.fbo);
+      gl.readPixels(0, 0, w, h, gl.RGBA, gl.FLOAT, px);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      return px;
+    };
+    const d = read(acc);
+    const out = g.target(w, h, true, true);
+    this.strander.apply(out, src.tex, src.tex, acc, 1, { faithful: 1, matched: 0 }, [1, 0, 0], CONTRAST_FLOOR);
+    const o = read(out);
+    g.free(out); g.free(src);
+    this.strander.dispose();
+    return { faithful: d.filter((_, k) => k % 4 === 0), matched: d.filter((_, k) => k % 4 === 1), applied: o.filter((_, k) => k % 4 === 0) };
+  }
+
+  /**
    * darktable's contrast equalizer over the whole photo, on the scene's L*: returns the target
    * holding the residue and the detail split by power of the amount (.g by mix, .b by mix²,
    * equalizer.ts equalizeParts), the same for every amount; the fold takes the instance's.
@@ -2802,20 +2838,44 @@ export class Engine {
     return this.profiledDenoised(this.aiBlended(src, recipe, cache), recipe, cache);
   }
 
-  /** Cached RAW strength blend of the AI result. */
+  /**
+   * Strand detail (engine/strands.ts) for this source, or null when it is off or cannot run: the
+   * slider's weights, the source's ISO, scale and luminance row, and a key for the caches.
+   */
+  strandJob(src: Source, recipe: Recipe | null) {
+    const strength = noiseStrands(recipe);
+    const camera = src.camera;
+    if (!(strength > 0) || !src.denoised || !camera || src.mode !== InputMode.SceneLinear || !this.gpu.hdr || !this.gpu.float32) return null;
+    const iso = camera.noise && !camera.noise.generic ? camera.noise.iso : 0;
+    const luma = strandLuma(camera.cameraToWorking);
+    const floor = CONTRAST_FLOOR * (camera.baselineGain || 1);
+    const scale = pxScale(src);
+    const mix = strandMix(strength);
+    return { iso, luma, floor, scale, mix, key: JSON.stringify([strength, iso, luma, floor, scale]) };
+  }
+
+  /** Cached RAW strength blend of the AI result, with strand detail added when it is on. */
   private aiBlended(src: Source, recipe: Recipe | null, cache: Pick<Lane, 'noiseMade'>): Source {
     if (!noiseEnabled(recipe) || !src.denoised) return src;
     const amount = recipe!.noiseReduction!.amount / 100;
     if (amount === 0) return src;
-    if (amount === 1) return { ...src, tex: src.denoised };
-    if (cache.noiseMade?.input !== src.tex || cache.noiseMade.amount !== amount) {
+    const strands = this.strandJob(src, recipe);
+    if (amount === 1 && !strands) return { ...src, tex: src.denoised };
+    const key = strands?.key ?? '';
+    if (cache.noiseMade?.input !== src.tex || cache.noiseMade.amount !== amount || cache.noiseMade.strands !== key) {
       if (cache.noiseMade) this.gpu.free(cache.noiseMade.out);
       // Fresh texture identity invalidates all downstream analysis caches.
       const out = this.gpu.target(src.w, src.h, true);
-      this.gpu.bind(0, src.tex); this.gpu.bind(1, src.denoised);
-      this.noiseP.set({ uOriginal: 0, uDenoised: 1, uAmount: amount, uSplit: -1 });
-      this.gpu.draw(this.noiseP, out, src.w, src.h);
-      cache.noiseMade = { input: src.tex, amount, out };
+      if (strands) {
+        this.strander ??= new StrandDetailGpu(this.gpu);
+        const acc = this.strander.detail(src.denoised, src.w, src.h, strands.iso, strands.scale, strands.luma, strands.floor);
+        this.strander.apply(out, src.tex, src.denoised, acc, amount, strands.mix, strands.luma, strands.floor);
+      } else {
+        this.gpu.bind(0, src.tex); this.gpu.bind(1, src.denoised);
+        this.noiseP.set({ uOriginal: 0, uDenoised: 1, uAmount: amount, uSplit: -1 });
+        this.gpu.draw(this.noiseP, out, src.w, src.h);
+      }
+      cache.noiseMade = { input: src.tex, amount, strands: key, out };
     }
     return { ...src, tex: cache.noiseMade.out.tex };
   }
@@ -4508,6 +4568,7 @@ export class Engine {
     this.freeFilm();
     this.clearCaptureCache();
     this.denoiser?.dispose();
+    this.strander?.dispose();
     if (this.sharpSampler) this.gpu.gl.deleteSampler(this.sharpSampler);
     this.sharpSampler = null;
     if (this.nearestSampler) this.gpu.gl.deleteSampler(this.nearestSampler);

@@ -5,7 +5,11 @@
 export type NoiseModel = 'rawnind-linear-v1' | 'noisetamer-v1';
 export interface NoiseReduction {
   enabled: boolean; amount: number; model: NoiseModel;
+  /** Strand detail (engine/strands.ts), 0 to 2: 0 off, 1 faithful to the scene, 2 crisper. Absent is 0. */
+  strands?: number;
 }
+/** The models strand detail is fitted for. */
+export const STRAND_MODELS: readonly NoiseModel[] = ['noisetamer-v1'];
 /** The AI denoisers offered, with whether they work on a sensor. */
 export const NOISE_MODELS: { id: NoiseModel; label: string; bayerOnly: boolean }[] = [
   { id: 'rawnind-linear-v1', label: 'RawNIND', bayerOnly: false },
@@ -15,19 +19,23 @@ export const noiseModelSupports = (model: NoiseModel, sensor: 'bayer' | 'xtrans'
   model === 'rawnind-linear-v1' || sensor === 'bayer';
 /** Turning it on starts at full strength. Saved edits keep their own amount. */
 export const NOISE_DEFAULTS: NoiseReduction = { enabled: false, amount: 100, model: 'rawnind-linear-v1' };
+/** Strand detail when NoiseTamer is chosen and the edit has none yet: faithful to the scene. */
+export const STRAND_DEFAULT = 1;
 /** The camera NoiseTamer knows best, as LibRaw names it. */
 export const isOm3 = (camera: { make: string; model: string } | null | undefined) =>
   !!camera && /om digital|om system|olympus/i.test(camera.make) && camera.model.trim().toUpperCase() === 'OM-3';
 /** What turning AI noise reduction on starts with for this camera: NoiseTamer for the OM-3, RawNIND otherwise. */
 export const noiseDefaultsFor = (camera: { make: string; model: string } | null | undefined): NoiseReduction =>
-  isOm3(camera) ? { ...NOISE_DEFAULTS, model: 'noisetamer-v1' } : NOISE_DEFAULTS;
+  isOm3(camera) ? { ...NOISE_DEFAULTS, model: 'noisetamer-v1', strands: STRAND_DEFAULT } : NOISE_DEFAULTS;
 export function normalizeNoiseReduction(value: unknown): NoiseReduction | null {
   if (!value || typeof value !== 'object') return null;
   const v = value as Partial<NoiseReduction>;
   // Development builds saved NoiseTamer's forerunners as emulsion-om3-*.
   const saved = String(v.model).startsWith('emulsion-om3-') ? 'noisetamer-v1' : v.model;
   const model = NOISE_MODELS.find(({ id }) => id === saved)?.id ?? NOISE_DEFAULTS.model;
-  return { enabled: v.enabled === true, amount: typeof v.amount === 'number' && Number.isFinite(v.amount) ? Math.min(100, Math.max(0, v.amount)) : 50, model };
+  const out: NoiseReduction = { enabled: v.enabled === true, amount: typeof v.amount === 'number' && Number.isFinite(v.amount) ? Math.min(100, Math.max(0, v.amount)) : 50, model };
+  if (typeof v.strands === 'number' && Number.isFinite(v.strands)) out.strands = Math.min(2, Math.max(0, v.strands));
+  return out;
 }
 export const noiseEnabled = (recipe: { noiseReduction?: NoiseReduction | null } | null | undefined) => recipe?.noiseReduction?.enabled === true;
 /** The model to decode with, or null when AI noise reduction is off. */
@@ -53,6 +61,11 @@ export const decodeParts = (decode: string | null | undefined): { model: string 
   };
   const rawCa = take(RAW_CA), hotPixels = take(HOT_PIXELS);
   return { model: rest || null, hotPixels, rawCa };
+};
+/** The strand detail to apply (0 to 2): 0 when noise reduction is off or the model isn't fitted for it. */
+export const noiseStrands = (recipe: { noiseReduction?: NoiseReduction | null } | null | undefined): number => {
+  const n = recipe?.noiseReduction;
+  return n?.enabled && STRAND_MODELS.includes(n.model) ? Math.min(2, Math.max(0, n.strands ?? 0)) : 0;
 };
 export const noiseBlend = (original: number, denoised: number, amount: number) => original * (1 - amount / 100) + denoised * amount / 100;
 
