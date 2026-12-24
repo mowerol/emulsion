@@ -2151,8 +2151,9 @@ try {
       fineTune: { ...LENS_DEFAULTS, distortionAmount: .6, redAmount: 1.4, blueAmount: .8, vignetteAmount: 2 },
     };
     for(const [index,metadata] of lensProfiles.entries()) {
-      for(const orientation of [1,8]) for(const [setting,adjust] of Object.entries(lensSettings)) {
-        const model=lensSpline(metadata.correction!,width,height,adjust)!;
+      // rawCa: colour fringes already corrected on the sensor data, so the profile's colour alignment stays out.
+      for(const orientation of [1,8]) for(const [setting,adjust] of [...Object.entries(lensSettings),['rawCa',LENS_DEFAULTS] as const]) {
+        const model=lensSpline(metadata.correction!,width,height,adjust,setting==='rawCa')!;
         if(!model)continue;
         const center=lensCenter(orientation,width,height);
         const colour={...metadata,cameraToWorking:[[0.8,0.15,0.05],[0.05,0.9,0.05],[0.1,0.05,0.85]] as import('../../src/film/stocks').Mat3};

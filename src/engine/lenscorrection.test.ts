@@ -54,6 +54,21 @@ describe('embedded lens correction v2', () => {
     const dng=metadata[4].correction!;
     expect(lensSpline(dng,1200,800,{...LENS_DEFAULTS,distortion:false})).toBeNull();
   });
+  it('leaves colour alignment out when the sensor data was already corrected', () => {
+    const ca = [0.0009, -0.0003, -0.0003, -0.0009, 0.0009, 0.0002];
+    const olympus = { kind: 'olympus' as const, distortion: [-0.07, -0.007, 0.006, 1], ca };
+    const plain = lensSpline(olympus, 5184, 3888)!, corrected = lensSpline(olympus, 5184, 3888, null, true)!;
+    expect(plain.factors[15][0]).not.toBe(plain.factors[15][1]);
+    expect(corrected.factors.every(f => f[0] === f[1] && f[2] === f[1])).toBe(true);
+    // Distortion stays: green keeps its shape, up to the automatic fit's scale.
+    const shape = (s: typeof plain) => s.factors.map(f => f[1] / s.factors[0][1]);
+    shape(corrected).forEach((v, i) => expect(v).toBeCloseTo(shape(plain)[i], 12));
+    // Colour alignment alone leaves nothing to do.
+    expect(lensSpline({ ...olympus, distortion: null }, 5184, 3888, null, true)).toBeNull();
+    // A DNG's per-plane warp follows its green plane.
+    const warp = [[1.001, 0.01, 0, 0], [1, 0.01, 0, 0], [0.999, 0.01, 0, 0]];
+    expect(lensSpline({ kind: 'dng', warp, vignette: null }, 5184, 3888, null, true)!.factors.every(f => f[0] === f[1] && f[2] === f[1])).toBe(true);
+  });
   it('normalises and persists per-photo controls, and resets to automatic correction', () => {
     expect(normalizeLens({})).toBeNull();
     const lens=normalizeLens({enabled:false,distortionAmount:9,redAmount:NaN})!;

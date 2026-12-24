@@ -806,12 +806,18 @@ input.range:disabled { opacity: 0.35; cursor: default; }
 .grade-range-axis { position:relative; display:flex; justify-content:space-between; font-size:10px; }
 .grade-range-axis span:nth-child(2) { position:absolute; left:60%; transform:translateX(-50%); }
 
-.lens-toggle { display:flex; align-items:center; gap:8px; font-size:12px; }
-.lens-toggle input { accent-color:var(--accent); }
-.lens-toggle .hint { margin-left:auto; }
-/* Noise reduction: the profiled rows, then the AI option. */
-.noise-reduction + .noise-reduction { margin-top: 12px; }
-.lens-name { margin:0; font-size:12px; color:var(--fg); }
+/* One switch per line (ui/ControlRow.tsx): name, ⓘ, and at the end a short status for this photo. */
+.check-row { display:flex; align-items:center; gap:4px; min-height:28px; font-size:12px; }
+.check-row label { display:flex; align-items:center; gap:8px; color:var(--text2); }
+.check-row.off label { color:var(--muted); }
+.check-row input { margin:0; accent-color:var(--accent); }
+.check-row.nested { padding-left:21px; }
+.check-status { margin-left:auto; color:var(--muted); }
+.help { display:grid; place-items:center; flex:none; width:22px; height:22px; padding:0; border:0; border-radius:5px; background:none; color:var(--muted); cursor:help; }
+.help:hover, .help:focus-visible { color:var(--text); }
+.help-bubble { position:fixed; z-index:1000; box-sizing:border-box; width:max-content; max-width:240px; padding:7px 10px; border-radius:6px; background:var(--tip-bg); color:var(--tip-fg); font-size:12px; line-height:1.4; pointer-events:none; box-shadow:0 2px 8px rgba(0, 0, 0, 0.3); }
+.noise-reduction + .noise-reduction { margin-top:4px; }
+.lens-name { margin:0; font-size:12px; color:var(--text3); }
 
 /* Workflow workspace: images / shared photo renderer / staged controls. */
 .workspace-workflow { --images-w:264px; grid-template-columns:var(--images-w) minmax(0,1fr) var(--panel-w); grid-template-rows:auto minmax(0,1fr) auto; }
@@ -1245,7 +1251,7 @@ body { font-variant-numeric: tabular-nums; min-width: 1200px; }
 .action-bar [data-tip]:hover::after, .action-bar [data-tip]:focus-visible::after,
 .photo-info-bar [data-tip]:hover::after { top: auto; bottom: calc(100% + 6px); }
 .action-bar > :first-child[data-tip]::after { left: 0; transform: none; }
-.section-reset[data-tip]::after, .tool-zoom > :last-child[data-tip]::after, .grain-reshuffle[data-tip]::after { left: auto; right: 0; transform: none; }
+.section-reset[data-tip]::after, .tool-zoom > :last-child[data-tip]::after { left: auto; right: 0; transform: none; }
 /* The stage tabs fill the panel edge to edge: the end ones keep their tips inside the window. */
 .control-stages > :first-child[data-tip]::after { left: 0; transform: none; }
 .control-stages > :last-child[data-tip]::after { left: auto; right: 0; transform: none; }
@@ -1254,7 +1260,6 @@ body { font-variant-numeric: tabular-nums; min-width: 1200px; }
 .icon-btn:hover:not(:disabled) { background: var(--hover); color: var(--text); }
 .icon-btn:disabled { color: var(--dim); cursor: default; }
 .grain-film-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.grain-reshuffle { width: 26px; height: 24px; flex: none; }
 
 /* Canvas top bar: compare | tools | zoom. */
 .photo-tools-host { background: var(--app); border-bottom: 1px solid var(--line); z-index: 10; min-width: 0; container-type: inline-size; }
@@ -1429,6 +1434,32 @@ body { font-variant-numeric: tabular-nums; min-width: 1200px; }
 /* The canvas: the photo centred with 32px around it, nothing on top. */
 .workspace-workflow .stage { padding: 32px; background: var(--stage); }
 .workspace-workflow .view { box-shadow: 0 4px 18px rgba(0, 0, 0, 0.25); }
+.stage.develop-comparing,
+.workspace-workflow .stage.develop-comparing {
+  display: grid;
+  grid-template: 34px minmax(0, 1fr) / repeat(2, minmax(0, 1fr));
+  padding: 0 0 30px;
+}
+.develop-compare-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 0 8px 0 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+.develop-compare-active { grid-area: 1 / 1; }
+.develop-compare-reference { grid-area: 1 / 2; border-left: 1px solid var(--line); }
+.develop-compare-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 550; }
+.develop-compare-quality { flex: none; color: var(--text3); font-size: 11px; }
+.develop-compare-reference .tool-icon { flex: none; }
+.develop-compare-reference [data-tip]::after { left: auto; right: 0; transform: none; z-index: 3; }
+.develop-comparing .stage-box { grid-area: 2 / 1; margin: 8px; overflow: hidden; }
+.develop-compare-stage { grid-area: 2 / 2; position: relative; min-width: 0; min-height: 0; border-left: 1px solid var(--line); }
+.develop-compare-stage .cull-image-stage { inset: 8px; }
+.develop-compare-stage .cull-message { width: max-content; }
+.image-frame.compare-reference { border-color: var(--text2); border-style: dashed; }
 .preview-label { position: absolute; top: 8px; left: 8px; padding: 3px 8px; border-radius: 5px; background: rgba(27, 27, 27, 0.78); color: #f2f2f2; font-size: 11px; font-weight: 500; pointer-events: none; }
 .crop-zone.straightening, .crop-zone.straightening .crop-box, .crop-zone.straightening .crop-box * { cursor: crosshair; }
 .straighten-line { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
@@ -2107,8 +2138,6 @@ body:has(.workspace-look) { min-width: 960px; }
 .look-entries.grid .look-delete-confirm { padding: 0 10px 10px; }
 
 /* Trial switch under the Detail sliders (ui/detailorder.ts). */
-.detail-order-toggle { display: flex; align-items: center; gap: 6px; margin: 6px 0 2px; font-size: 11px; color: var(--muted, inherit); cursor: pointer; }
-.detail-order-toggle input { margin: 0; }
 
 /* Remove's setup and recovery: a row under the Heal bar, only while there is something to do. */
 .remove-controls { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 5px 12px; border-top: 1px solid var(--line); white-space: normal; }
@@ -2391,3 +2420,12 @@ body:has(.topbar-library) { min-width: 960px; }
 .metadata-chip > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .metadata-chip button { display: grid; place-items: center; flex: none; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 9px; background: none; color: var(--muted); cursor: pointer; }
 .metadata-chip button:hover { background: var(--hover); color: var(--text); }
+.menu-row.with-help, .panel-workflow .menu-row.with-help { grid-template-columns:80px minmax(0, 1fr) 22px; gap:0 8px; }
+.lens-amounts { padding-top:8px; }
+.lens-amounts summary { margin-bottom:0; }
+.lens-amounts[open] summary { margin-bottom:6px; }
+.help-heading { display:flex; align-items:center; gap:4px; }
+.focal-row { display:flex; align-items:center; gap:4px; font-size:12px; color:var(--text3); }
+.focal-row input { width:62px; margin-left:auto; }
+.grain-film-row .btn { display:inline-flex; align-items:center; gap:6px; }
+.colour-grading .link { align-self:flex-start; }

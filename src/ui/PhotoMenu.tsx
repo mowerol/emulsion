@@ -3,7 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Keyboar
 import { createPortal } from 'react-dom';
 import { photoId, versionName } from '../library/copies';
 import { THEMES, setTheme, usePrefs } from './prefs';
-import { STAGE_COLORS, activePhoto, addToTargetCollection, createVirtualCopies, removeVirtualCopies, renameVirtualCopy, setActive, setStageColor, useApp } from '../library/store';
+import { STAGE_COLORS, activePhoto, addToTargetCollection, createVirtualCopies, developComparePhoto, removeVirtualCopies, renameVirtualCopy, setActive, setStageColor, useApp } from '../library/store';
 import { targetCollection, useCatalog } from '../library/catalog';
 import { MOD } from './common';
 import { canTrash, requestRemovePhotos } from './RemovePhotosDialog';
@@ -18,12 +18,13 @@ export function PhotoMenu({ x, y, onClose, workspace = false, returnFocus }: {
   const photo = useApp(activePhoto);
   const photos = useApp(s => s.photos);
   const selected = useApp(s => s.selected);
+  const comparing = useApp(s => !!developComparePhoto(s));
   const editing = useApp(s => !!s.lookEdit);
   const stageColor = useApp(s => s.stageColor);
   const [renaming, setRenaming] = useState(false);
   const versions = photos.map((p, index) => ({ p, index })).filter(({ p }) => p.path === photo?.path);
-  const count = selected.size > 1 ? selected.size : 1;
-  const frames = selected.size > 1 ? photos.filter(p => selected.has(photoId(p))) : photo ? [photo] : [];
+  const count = comparing ? 1 : Math.max(1, selected.size);
+  const frames = count > 1 ? photos.filter(p => selected.has(photoId(p))) : photo ? [photo] : [];
   const removable = frames.filter(p => p.copyId).length;
   const originals = frames.filter(p => !p.copyId).length;
 

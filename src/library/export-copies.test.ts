@@ -29,7 +29,7 @@ it('requests the shared denoised source for RAW exports and surfaces failures', 
   const options = { dir: '/exports', subfolder: '', longEdge: null, format: { kind: 'jpeg' as const, quality: 92 }, existing: 'rename' as const };
   const result = await exportPhotos([photo], options, vi.fn(), { canceled: false });
   expect(result.failed).toEqual([]);
-  expect(loadImage).toHaveBeenLastCalledWith('/test.ORF', 4096, true);
+  expect(loadImage).toHaveBeenLastCalledWith('/test.ORF', 4096, 'rawnind-linear-v1');
   vi.mocked(loadImage).mockRejectedValueOnce(new Error('Model missing'));
   const failed = await exportPhotos([photo], options, vi.fn(), { canceled: false });
   expect(failed.written).toEqual([]);
@@ -63,7 +63,7 @@ it('waits for Remove before rendering or writing and uses the original resolutio
   vi.mocked(removeInpaint).mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
   const result = exportPhotos([removalPhoto], { dir: '/exports', subfolder: '', longEdge: 1, format: { kind: 'jpeg' as const, quality: 92 }, existing: 'rename' as const }, vi.fn(), { canceled: false });
   await vi.waitFor(() => expect(removeInpaint).toHaveBeenCalledTimes(1));
-  expect(loadImage).toHaveBeenCalledWith('/remove.jpg', 4096, false);
+  expect(loadImage).toHaveBeenCalledWith('/remove.jpg', 4096, null);
   expect(gpu.pixels).not.toHaveBeenCalled();
   expect(writeExport).not.toHaveBeenCalled();
   release(new Uint8Array(512 * 512 * 4));

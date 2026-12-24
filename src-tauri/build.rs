@@ -25,6 +25,7 @@ fn build_libraw() {
         .collect();
     sources.sort();
     sources.push("native/raw_shim.cpp".into());
+    sources.push("native/cacorrect.cpp".into());
 
     let mut build = cc::Build::new();
     build
@@ -94,6 +95,8 @@ fn build_libraw() {
 
 
     println!("cargo:rerun-if-changed=native/raw_shim.cpp");
+    println!("cargo:rerun-if-changed=native/cacorrect.cpp");
+    println!("cargo:rerun-if-changed=native/cacorrect.h");
     println!("cargo:rerun-if-changed=vendor/libraw");
 }
 

@@ -12,6 +12,7 @@ import type { StockId } from '../film/stocks';
 import { uuid } from '../library/userlooks';
 import { activePhoto, editActive, startLookEdit, useApp, type Photo } from '../library/store';
 import { photoId } from '../library/copies';
+import { Help } from './ControlRow';
 import { LiveRange } from './LiveRange';
 
 /** Open the Fuji Editor on `photo`, built on the photo as shot, like the Look Creator. */
@@ -95,7 +96,7 @@ export function FujiControls() {
       <Levels label="Colour Chrome" value={recipe.chrome} onChange={(chrome) => set({ chrome }, 'Colour Chrome Effect')} />
       <Levels label="FX Blue" value={recipe.blue} onChange={(blue) => set({ blue }, 'Colour Chrome FX Blue')} />
     </>}
-    <h3>Effects</h3>
+    <h3 className="help-heading">Effects<Help about="effects">Grain, Clarity and Sharpness set the photo’s own Grain, Clarity and Sharpening sliders when the recipe is applied.</Help></h3>
     <Levels label="Grain" value={recipe.grain} onChange={(grain) => set({ grain }, 'Grain Effect')} />
     {recipe.grain !== 'off' && <div className="fuji-levels fuji-levels-2">
       <span>Grain size</span>
@@ -105,8 +106,7 @@ export function FujiControls() {
     </div>}
     <Stepped label="Clarity" value={recipe.clarity} range={FUJI_RANGE.clarity} onChange={(clarity) => set({ clarity }, 'Clarity')} />
     <Stepped label="Sharpness" value={recipe.sharpness} range={FUJI_RANGE.sharpness} onChange={(sharpness) => set({ sharpness }, 'Sharpness')} />
-    <p className="hint">Grain, Clarity and Sharpness set the photo’s own Grain, Clarity and Sharpening sliders when the recipe is applied.</p>
-    <h3>White balance</h3>
+    <h3 className="help-heading">White balance<Help about="the recipe's white balance">The photo uses this (White Balance shows it as Recipe) until it is given its own. The shift always applies.</Help></h3>
     <label className="look-lut-slider fuji-slider fuji-wb-mode">
       <span>Mode</span>
       <select aria-label="Recipe white balance" value={recipe.wb.mode} onChange={(e) => {
@@ -128,6 +128,5 @@ export function FujiControls() {
     </label>}
     <Stepped label="Shift red" value={recipe.wbShift[0]} range={FUJI_RANGE.wbShift} onChange={(r) => set({ wbShift: [r, recipe.wbShift[1]] }, 'White balance shift')} />
     <Stepped label="Shift blue" value={recipe.wbShift[1]} range={FUJI_RANGE.wbShift} onChange={(b) => set({ wbShift: [recipe.wbShift[0], b] }, 'White balance shift')} />
-    <p className="hint">The photo uses this white balance (White Balance shows it as Recipe) until it is given its own. The shift always applies.</p>
   </div>;
 }

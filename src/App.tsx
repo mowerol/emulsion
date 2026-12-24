@@ -13,7 +13,7 @@ import { clearRecentFolders, lastFolder } from './library/folders';
 import { dialogOpen, installAppMenu, RECENT_PREFIX } from './ui/appmenu';
 import { firstOf } from './ui/menubridge';
 import {
-  chooseImport, isLibraryLoupe, setLibraryView, setLoupeFullscreen, activePhoto, addToTargetCollection, openCopySettings, createVirtualCopies, markPhotos, openFolder, openPaths, pasteSettings, readMetadataFromFiles, redo, selectAll, setCompare, setExportOpen, setView, showToast, step, stepToEnd, undo, useApp,
+  chooseImport, isLibraryLoupe, setLibraryView, setLoupeFullscreen, activePhoto, addToTargetCollection, openCopySettings, createVirtualCopies, markPhotos, openFolder, openPaths, pasteSettings, readMetadataFromFiles, redo, selectAll, setCompare, setExportOpen, setView, showToast, step, stepToEnd, toggleDevelopCompare, undo, useApp,
 } from './library/store';
 import { Images } from './ui/Images';
 import { useWorkspace } from './ui/workspace';
@@ -134,6 +134,11 @@ export function useShortcuts() {
       if (s.lookEdit) return;
       const onRange = (e.target as HTMLElement)?.tagName === 'INPUT';
       const k = e.key.toLowerCase();
+      if (!mod && !e.altKey && e.shiftKey && k === 'c' && s.view === 'develop') {
+        e.preventDefault();
+        if (!e.repeat) toggleDevelopCompare();
+        return;
+      }
       if (mod && (k === 'o' || k === 'i')) { e.preventDefault(); if (firstOf('import', 'key')) chooseFolder(); return; }
       if (k === 'g' && !mod && !e.altKey) { setLibraryView('grid'); return; }
       if (s.view === 'library' && s.choosingImport) return;

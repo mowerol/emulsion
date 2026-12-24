@@ -315,13 +315,20 @@ pub fn payload(w: u32, h: u32, mode: InputMode, white: Option<[f32; 2]>, full: (
 
 /// Decode `path` for the engine, scaled to `max_edge` when given.
 pub fn load_for_engine(path: &Path, max_edge: Option<u32>) -> Result<Vec<u8>, String> {
+    load_for_engine_repaired(path, max_edge, raw::Repairs::default())
+}
+
+/// `load_for_engine`, with a RAW's sensor data repaired before demosaicing as `repairs` says.
+/// Other images have no sensor data to repair and ignore it.
+pub fn load_for_engine_repaired(path: &Path, max_edge: Option<u32>, repairs: raw::Repairs) -> Result<Vec<u8>, String> {
     if classify(path) == Kind::Raw {
         let half = max_edge.is_some_and(|m| m <= RAW_HALF_MAX_EDGE);
-        let mut raw = raw::decode(path, half)?;
+        let ca = if repairs.ca { raw::RawCa::Measure } else { raw::RawCa::Off };
+        let mut raw = raw::decode_repaired(path, half, repairs.hot_pixels, ca)?;
         // A small sensor's half-size image can fall short of the edge asked for: decode in full.
         let (w, h) = (raw.image.width(), raw.image.height());
         if half && max_edge.is_some_and(|m| w.max(h) < m && w.max(h) < raw.full_size.0.max(raw.full_size.1)) {
-            raw = raw::decode(path, false)?;
+            raw = raw::decode_repaired(path, false, repairs.hot_pixels, ca)?;
         }
         return raw_for_engine(path, raw, max_edge);
     }

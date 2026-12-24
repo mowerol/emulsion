@@ -2,15 +2,58 @@
 // Scalar RAW strength blend from restore_raw_linear.c at
 // 0c67b465033205c46735c5a194f2b23d55e68363; GLSL twin: noise.frag.glsl.
 // SPDX-License-Identifier: GPL-3.0-or-later
-export interface NoiseReduction { enabled: boolean; amount: number; model: 'rawnind-linear-v1' }
+export type NoiseModel = 'rawnind-linear-v1' | 'noisetamer-v1';
+export interface NoiseReduction {
+  enabled: boolean; amount: number; model: NoiseModel;
+}
+/** The AI denoisers offered, with whether they work on a sensor. */
+export const NOISE_MODELS: { id: NoiseModel; label: string; bayerOnly: boolean }[] = [
+  { id: 'rawnind-linear-v1', label: 'RawNIND', bayerOnly: false },
+  { id: 'noisetamer-v1', label: 'NoiseTamer v1', bayerOnly: true },
+];
+export const noiseModelSupports = (model: NoiseModel, sensor: 'bayer' | 'xtrans' | 'other' | null | undefined) =>
+  model === 'rawnind-linear-v1' || sensor === 'bayer';
 /** Turning it on starts at full strength. Saved edits keep their own amount. */
 export const NOISE_DEFAULTS: NoiseReduction = { enabled: false, amount: 100, model: 'rawnind-linear-v1' };
+/** The camera NoiseTamer knows best, as LibRaw names it. */
+export const isOm3 = (camera: { make: string; model: string } | null | undefined) =>
+  !!camera && /om digital|om system|olympus/i.test(camera.make) && camera.model.trim().toUpperCase() === 'OM-3';
+/** What turning AI noise reduction on starts with for this camera: NoiseTamer for the OM-3, RawNIND otherwise. */
+export const noiseDefaultsFor = (camera: { make: string; model: string } | null | undefined): NoiseReduction =>
+  isOm3(camera) ? { ...NOISE_DEFAULTS, model: 'noisetamer-v1' } : NOISE_DEFAULTS;
 export function normalizeNoiseReduction(value: unknown): NoiseReduction | null {
   if (!value || typeof value !== 'object') return null;
   const v = value as Partial<NoiseReduction>;
-  return { enabled: v.enabled === true, amount: typeof v.amount === 'number' && Number.isFinite(v.amount) ? Math.min(100, Math.max(0, v.amount)) : 50, model: 'rawnind-linear-v1' };
+  // Development builds saved NoiseTamer's forerunners as emulsion-om3-*.
+  const saved = String(v.model).startsWith('emulsion-om3-') ? 'noisetamer-v1' : v.model;
+  const model = NOISE_MODELS.find(({ id }) => id === saved)?.id ?? NOISE_DEFAULTS.model;
+  return { enabled: v.enabled === true, amount: typeof v.amount === 'number' && Number.isFinite(v.amount) ? Math.min(100, Math.max(0, v.amount)) : 50, model };
 }
 export const noiseEnabled = (recipe: { noiseReduction?: NoiseReduction | null } | null | undefined) => recipe?.noiseReduction?.enabled === true;
+/** The model to decode with, or null when AI noise reduction is off. */
+export const noiseModelOf = (recipe: { noiseReduction?: NoiseReduction | null } | null | undefined): NoiseModel | null =>
+  recipe?.noiseReduction?.enabled ? recipe.noiseReduction.model : null;
+const HOT_PIXELS = '+hot-pixels';
+const RAW_CA = '+raw-ca';
+/**
+ * What a RAW is decoded with, as one string for `loadImage` and every decode cache key: the AI model
+ * (or nothing), then `+hot-pixels` when hot pixel repair is on (src-tauri hotpixels.rs) and `+raw-ca`
+ * when colour fringes are corrected on the sensor data (src-tauri native/cacorrect.cpp). null for a
+ * plain decode.
+ */
+export const decodeOf = (recipe: { noiseReduction?: NoiseReduction | null; hotPixels?: boolean; rawCa?: boolean } | null | undefined): string | null =>
+  `${noiseModelOf(recipe) ?? ''}${recipe?.hotPixels === true ? HOT_PIXELS : ''}${recipe?.rawCa === true ? RAW_CA : ''}` || null;
+/** `decodeOf`'s string back into the AI model and the sensor data switches. */
+export const decodeParts = (decode: string | null | undefined): { model: string | null; hotPixels: boolean; rawCa: boolean } => {
+  let rest = decode ?? '';
+  const take = (suffix: string) => {
+    const has = rest.endsWith(suffix);
+    if (has) rest = rest.slice(0, -suffix.length);
+    return has;
+  };
+  const rawCa = take(RAW_CA), hotPixels = take(HOT_PIXELS);
+  return { model: rest || null, hotPixels, rawCa };
+};
 export const noiseBlend = (original: number, denoised: number, amount: number) => original * (1 - amount / 100) + denoised * amount / 100;
 
 /**

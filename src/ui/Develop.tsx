@@ -1,9 +1,10 @@
 import { useDetailOrder } from './detailorder';
-import { noiseEnabled } from '../film/noisereduction';
+import { decodeOf, noiseModelOf } from '../film/noisereduction';
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { photoId } from '../library/copies';
+import { photoId, photoName } from '../library/copies';
 import { PhotoInfo } from './PhotoInfo';
 import { PhotoTools } from './PhotoTools';
+import { DevelopCompare } from './DevelopCompare';
 import { LookReferencePicker, LookReferenceOverlay, cameraJpegBlocked, cameraJpegPath, useCameraJpeg, type LookReference } from './LookReference';
 import { useWorkspace } from './workspace';
 import { useWorkspaceMasksOpen, useWorkspaceMaskToolActive } from './maskworkspace';
@@ -29,7 +30,7 @@ import { RANGE_CHANNELS } from '../film/masks';
 import { warmStageOf, type WarmStage } from '../engine/warm';
 import { defaultRecipe, uneditedRecipe } from '../film/recipe';
 import { D65_XY, clampWhiteBalance, neutralizingWhite, temperatureTint } from '../engine/whitebalance';
-import { STAGE_COLORS, activePhoto, editActive, finishCrop, setCropDraft, setPhotoWhite, setPhotoLens, setPhotoCamera, showToast, startCrop, useApp, withCaptures, captureUnread } from '../library/store';
+import { STAGE_COLORS, activePhoto, developComparePhoto, editActive, finishCrop, setCropDraft, setPhotoWhite, setPhotoLens, setPhotoCamera, showToast, startCrop, useApp, withCaptures, captureUnread } from '../library/store';
 import { StageMenu } from './StageMenu';
 import { FULL, resolveFrame, rectFromTuple, bounds, orientedSize, rotateFrame } from '../film/crop';
 import { CropOverlay } from './CropOverlay';
@@ -51,7 +52,7 @@ const WARM_REST_MS = 80;
 /** A pointer that moves less than this many CSS pixels is a click, not a drag. */
 const CLICK_SLOP = 4;
 
-const sourceKey = (path: string, res: string, noise = false) => `${path}:${res}:${noise}`;
+const sourceKey = (path: string, res: string, noise: string | null = null) => `${path}:${res}:${noise ?? ''}`;
 /** The long edge each preview was asked for (a photo smaller than that decodes smaller). */
 const previewAsked = new WeakMap<SourceRef, number>();
 const askedEdge = (s: SourceRef) => previewAsked.get(s) ?? Math.max(s.w, s.h);
@@ -62,6 +63,7 @@ interface Loaded {
   path: string;
   source: SourceRef;
   res: Res;
+  noise: string | null;
 }
 
 /** Keep the previous frame until the recipe's optional creative LUT is ready (Engine.waiting). */
@@ -196,6 +198,7 @@ export function Develop() {
   const lastCursor = useRef<[number, number]>([0.5, 0.5]);
 
   const photo = useApp(activePhoto);
+  const comparePhoto = useApp(developComparePhoto);
   const cropEdit = useApp((s) => (s.cropEdit && s.cropEdit.path === (photo ? photoId(photo) : null) ? s.cropEdit : null));
   const cropping = !!cropEdit;
   const held = useApp((s) => s.compare) && !cropping;
@@ -224,7 +227,9 @@ export function Develop() {
   const stageId = useApp((s) => s.stageColor);
   const stage = STAGE_COLORS.find((c) => c.id === stageId)!;
   const path = photo?.path;
-  const wantsNoise = !!photo?.raw && noiseEnabled(photo.recipe);
+  // The decode: the AI model and hot pixel repair (decodeOf). Only the model is slow speculative work.
+  const noiseModel = photo?.raw ? decodeOf(photo.recipe) : null;
+  const wantsNoise = !!photo?.raw && noiseModelOf(photo.recipe) !== null;
   // A photo that failed for want of the noise model loads again once it is downloaded.
   const noiseInstalls = useNoiseModel((s) => s.installs);
   const noiseRetry = wantsNoise ? noiseInstalls : 0;
@@ -285,7 +290,7 @@ export function Develop() {
       entry.dispose = window.setTimeout(() => {
         clients.delete(canvas);
         for (const source of sourceCacheRef.current.values()) e.release(source);
-        if (loadedRef.current && !sourceCacheRef.current.has(sourceKey(loadedRef.current.path, loadedRef.current.res, !!loadedRef.current.source.denoised))) e.release(loadedRef.current.source);
+        if (loadedRef.current && !sourceCacheRef.current.has(sourceKey(loadedRef.current.path, loadedRef.current.res, loadedRef.current.noise))) e.release(loadedRef.current.source);
         e.dispose();
         sourceCacheRef.current.clear();
         loadedRef.current = null;
@@ -293,9 +298,9 @@ export function Develop() {
     };
   }, []);
 
-  const swapSource = useCallback((p: string, source: SourceRef, res: Res) => {
+  const swapSource = useCallback((p: string, source: SourceRef, res: Res, noise: string | null) => {
     const engine = engineRef.current!;
-    const key = sourceKey(p, res, !!source.denoised);
+    const key = sourceKey(p, res, noise);
     const old = loadedRef.current;
     // A preview decoded again at another size replaces the one cached under its key.
     const replaced = sourceCacheRef.current.get(key);
@@ -303,7 +308,7 @@ export function Develop() {
       sourceCacheRef.current.delete(key);
       if (replaced !== old?.source) engine.release(replaced);
     }
-    if (old && !sourceCacheRef.current.has(sourceKey(old.path, old.res, !!old.source.denoised))) engine.release(old.source);
+    if (old && !sourceCacheRef.current.has(sourceKey(old.path, old.res, old.noise))) engine.release(old.source);
     if (res !== 'thumb') {
       sourceCacheRef.current.set(key, source);
       while (sourceCacheRef.current.size > 4) {
@@ -317,7 +322,7 @@ export function Develop() {
         engine.release(evicted);
       }
     }
-    loadedRef.current = { path: p, source, res };
+    loadedRef.current = { path: p, source, res, noise };
     setLoadedVersion((v) => v + 1);
   }, []);
   /**
@@ -327,7 +332,7 @@ export function Develop() {
    * darktable's runs on its preview pipe.
    */
   const wholeOf = (l: Loaded): SourceRef | null =>
-    l.res === 'full' ? (sourceCacheRef.current.get(sourceKey(l.path, 'preview', !!l.source.denoised)) ?? null) : null;
+    l.res === 'full' ? (sourceCacheRef.current.get(sourceKey(l.path, 'preview', l.noise)) ?? null) : null;
   const cachedSource = (key: string) => {
     const source = sourceCacheRef.current.get(key);
     if (source) {
@@ -351,12 +356,12 @@ export function Develop() {
     setDecodeFailed(null);
     const swap = (source: SourceRef, res: Res) => {
       if (cancelled) engine.release(source);
-      else swapSource(path, source, res);
+      else swapSource(path, source, res, noiseModel);
     };
     let previewShown = false;
     const embedded = (async () => {
       try {
-        const cached = cachedSource(sourceKey(path, 'preview', wantsNoise));
+        const cached = cachedSource(sourceKey(path, 'preview', noiseModel));
         if (cached) {
           swap(cached, 'preview');
           previewShown = true;
@@ -382,12 +387,12 @@ export function Develop() {
         const currentPhoto = useApp.getState().photos.find((p) => p.path === path);
         const crop = resolveFrame(currentPhoto?.recipe, currentPhoto?.cameraFrame ? rectFromTuple(currentPhoto.cameraFrame.rect) : null);
         const edge = previewEdge(r && r.width > 2 ? fitEdgeBound(r.width, r.height, dpr(), crop?.w, crop?.h) : Infinity, engine.maxTextureSize);
-        const cached = cachedSource(sourceKey(path, 'preview', wantsNoise));
+        const cached = cachedSource(sourceKey(path, 'preview', noiseModel));
         if (cached && !previewStale(askedEdge(cached), edge)) {
           swap(cached, 'preview');
           return;
         }
-        const img = await loadCachedImage(path, edge, wantsNoise);
+        const img = await loadCachedImage(path, edge, noiseModel);
         if (cancelled) return;
         if (img.white) setPhotoWhite(path, img.white);
         setPhotoLens(path, img.lens ?? null);
@@ -415,7 +420,7 @@ export function Develop() {
       cancelled = true;
       resumeThumbnails();
     };
-  }, [path, wantsNoise, noiseRetry, swapSource, engineReady]);
+  }, [path, noiseModel, noiseRetry, swapSource, engineReady]);
 
   // Track the stage size.
   useEffect(() => {
@@ -506,17 +511,17 @@ export function Develop() {
     const engine = engineRef.current;
     if (!engine || !path || !shownEdge || decodeFailed === path) return;
     const wanted = previewEdge(previewFor, engine.maxTextureSize);
-    const key = sourceKey(path, 'preview', wantsNoise);
+    const key = sourceKey(path, 'preview', noiseModel);
     const have = sourceCacheRef.current.get(key);
     if (!have || !previewStale(askedEdge(have), wanted)) return;
     let cancelled = false;
     const timer = setTimeout(() => {
-      loadCachedImage(path, wanted, wantsNoise).then((img) => {
+      loadCachedImage(path, wanted, noiseModel).then((img) => {
         const l = loadedRef.current;
         if (cancelled || engineRef.current !== engine || l?.path !== path || sourceCacheRef.current.get(key) !== have) return;
         const next = engine.upload(img, path);
         previewAsked.set(next, wanted);
-        if (l.res === 'preview') swapSource(path, next, 'preview');
+        if (l.res === 'preview') swapSource(path, next, 'preview', noiseModel);
         else {
           sourceCacheRef.current.set(key, next);
           engine.release(have);
@@ -529,7 +534,7 @@ export function Develop() {
       clearTimeout(timer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [previewEdge(previewFor || 1), path, wantsNoise, loadedVersion, viewKey]);
+  }, [previewEdge(previewFor || 1), path, noiseModel, loadedVersion, viewKey]);
 
   // While the fitted photo rests, prepare its exact full decode and one capture result.
   // Keep the fitted preview on screen; zoom shares the decoded and sharpened sources.
@@ -549,7 +554,7 @@ export function Develop() {
       if (wait > 0) { uploadTimer = setTimeout(() => ready(img), wait); return; }
       // The measurement switch keeps the previous decode-only path for comparisons.
       if (import.meta.env.VITE_CAPTURE_CACHE === '0' || sharpening <= 0 || img.mode !== InputMode.SceneLinear) return;
-      const key = sourceKey(path, 'full', false);
+      const key = sourceKey(path, 'full', noiseModel);
       let full = cachedSource(key);
       if (!full) {
         full = engine.upload(img, path);
@@ -574,13 +579,13 @@ export function Develop() {
     let startTimer: ReturnType<typeof setTimeout> | undefined;
     const start = () => {
       if (pointerHeld.current) { startTimer = setTimeout(start, 100); return; }
-      cancel = prepareFullImage(path, src.fullW, src.fullH, engine.maxTextureSize, ready);
+      cancel = prepareFullImage(path, src.fullW, src.fullH, engine.maxTextureSize, ready, noiseModel);
     };
     start();
     return () => { cancelled = true; clearTimeout(startTimer); clearTimeout(uploadTimer); cancel(); };
     // Recipe changes cancel stale callbacks and request preparation for the current settings.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [path, wantsNoise, sizeKnown, loadedVersion, recipe, decodeFailed]);
+  }, [path, noiseModel, sizeKnown, loadedVersion, recipe, decodeFailed]);
 
   // Zoomed past what the preview holds: load the full resolution once. The decode is not tied to
   // this effect's lifetime: zooming again while it runs must not cancel it, or the view stays on
@@ -594,21 +599,21 @@ export function Develop() {
     if (current.scale <= (src.w / src.fullW) * 1.05) return;
     const short = Math.max(src.w, src.h) < askedEdge(src) * 0.95;
     if (!short && current.scale <= (Math.min(PREVIEW_MAX, engine.maxTextureSize) / Math.max(src.fullW, src.fullH)) * 1.05) return;
-    const key = sourceKey(path, 'full', wantsNoise);
+    const key = sourceKey(path, 'full', noiseModel);
     if (fullLoadRef.current === key) return;
     const cached = cachedSource(key);
     if (cached) {
-      swapSource(path, cached, 'full');
+      swapSource(path, cached, 'full', noiseModel);
       return;
     }
     fullLoadRef.current = key;
     setLoadingFull(true);
     const stillWanted = () => fullLoadRef.current === key && engineRef.current === engine;
-    loadCachedImage(path, engine.maxTextureSize, wantsNoise)
+    loadCachedImage(path, engine.maxTextureSize, noiseModel)
       .then((img) => {
         if (!stillWanted() || loadedRef.current?.path !== path) return;
         // Idle preparation may have uploaded the same shared decode in the meantime.
-        swapSource(path, cachedSource(key) ?? engine.upload(img, path), 'full');
+        swapSource(path, cachedSource(key) ?? engine.upload(img, path), 'full', noiseModel);
       })
       .catch((err) => {
         if (stillWanted()) showToast(`Could not load the full resolution. ${String(err)}`);
@@ -619,7 +624,7 @@ export function Develop() {
         if (engineRef.current === engine) setLoadingFull(false);
       });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [current?.scale, path, wantsNoise, loadedVersion]);
+  }, [current?.scale, path, noiseModel, loadedVersion]);
 
   // Render whenever anything that affects the frame changes: the latest state goes to the engine,
   // which draws the newest it has once the GPU is free (engine/developloop.ts).
@@ -708,6 +713,7 @@ export function Develop() {
       const mod = e.metaKey || e.ctrlKey;
       const plain = !mod && !e.altKey;
       const k = e.key.toLowerCase();
+      if (plain && e.shiftKey && k === 'c') return; // Compare photos is handled alongside the app shortcuts.
       if (workflow && !editingLook) {
         // The toolbar's tools: V select, C (or R) crop, T transform, M mask, Q heal, E remove, W pick neutral. C and R don't leave crop mode.
         const id = plain ? ({ v: 'select', c: 'crop', r: 'crop', t: 'transform', m: 'mask', q: 'heal', e: 'remove', w: 'pick' } as const)[k as 'v'] : undefined;
@@ -924,7 +930,7 @@ export function Develop() {
         onZoom={onToolsZoom} onStep={onToolsStep} before={before} onBefore={setBefore}
         {...(import.meta.env.DEV ? { jpegOn, jpegBlocked, onJpeg: toggleJpeg } : {})} /></div>}
       <div
-        className={`stage${stage.light ? ' light' : ''}${cropping ? ' cropping' : ''}`}
+        className={`stage${stage.light ? ' light' : ''}${cropping ? ' cropping' : ''}${comparePhoto ? ' develop-comparing' : ''}`}
         style={{ background: stage.hex }}
         onContextMenu={(e) => {
           e.preventDefault();
@@ -932,6 +938,10 @@ export function Develop() {
         }}
       >
         {menu && <StageMenu x={menu.x} y={menu.y} onClose={closeMenu} />}
+        {comparePhoto && photo && <div className="develop-compare-head develop-compare-active">
+          <span className="develop-compare-name" title={photo.rel}>{photoName(photo)}</span>
+          <span className="develop-compare-quality">Editing</span>
+        </div>}
         <div className="stage-box" ref={boxRef}>
           <div className={`view-wrap${cropping ? ' cropping' : ''}`} ref={wrapRef}>
           <canvas
@@ -963,6 +973,7 @@ export function Develop() {
           </div>
           {error && <p className="stage-error">{error}</p>}
         </div>
+        {comparePhoto && <DevelopCompare key={photoId(comparePhoto)} photo={comparePhoto} zoom={zoom} onZoom={setZoom} stageColor={stage.hex} />}
         {/* In Workflow nothing sits on the photo: these read from the bottom bar instead. */}
         {!workflow && compare && !referenceFull && <span className="badge">{held ? 'Original' : 'Before'}</span>}
         {!workflow && jpegHint && <span className="badge">{jpegHint}</span>}

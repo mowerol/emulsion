@@ -1472,7 +1472,7 @@ export class Engine {
     const compare = !!opts.compare;
     const captured = !compare && this.captureReady(src, recipe);
     const iterations = !compare && !captured && src.capture && g.float32 ? iterationsFor(recipe.captureSharpening) : 0;
-    const lens = src.mode === InputMode.SceneLinear && src.lens?.correction ? lensSpline(src.lens.correction, src.w, src.h, recipe.lens ?? null) : null;
+    const lens = src.mode === InputMode.SceneLinear && src.lens?.correction ? lensSpline(src.lens.correction, src.w, src.h, recipe.lens ?? null, src.camera?.rawCa === true) : null;
     const usm = usmParams(recipe.sharpen ?? 0, recipe.sharpenRadius ?? 0.5, recipe.sharpenMasking ?? 0, recipe.sharpenVersion);
     const dehazeCount = Number(recipe.dehaze !== 0) + recipe.masks.filter(m => maskActive(m) && m.dehaze !== 0).length;
     const profiled = compare ? null : this.profiledJob(src, recipe);
@@ -2899,7 +2899,7 @@ export class Engine {
     if (src.lensApplied) return src;
     if (src.mode !== InputMode.SceneLinear || !src.lens?.correction || !this.gpu.hdr) return src;
     const [W, H] = wholeSize(src);
-    const model = lensSpline(src.lens.correction, W, H, recipe?.lens ?? null);
+    const model = lensSpline(src.lens.correction, W, H, recipe?.lens ?? null, src.camera?.rawCa === true);
     if (!model) return src;
     const key = JSON.stringify([model, src.lens.orientation]);
     if (this.L.lensMade?.input === src.tex && this.L.lensMade.key === key) return { ...src, tex: this.L.lensMade.out.tex };

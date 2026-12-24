@@ -38,6 +38,7 @@ record. This inventory describes the code as of 2026-11-11.
 | LUT loading and interpolation | Cube, 3DL and Hald CLUT readers and tetrahedral interpolation | [lut3d.ts](../src/engine/lut3d.ts) |
 | LUT Colour blend mode | Colour blend and HSL conversions | [blend.ts](../src/engine/blend.ts) |
 | Film grain | Grain generator and lightness response, with Emulsion's photo seed and stock-speed mapping | [grain.ts](../src/engine/grain.ts) |
+| Colour fringes (lateral chromatic aberration) | darktable's raw chromatic aberrations, from RawTherapee, measured from the photo and corrected on the Bayer mosaic | [cacorrect.cpp](../src-tauri/native/cacorrect.cpp) |
 | Embedded lens corrections | Metadata extraction, radial distortion/chromatic-aberration correction, vignette correction and supported DNG opcodes | [lens.rs](../src-tauri/src/lens.rs), [lenscorrection.ts](../src/engine/lenscorrection.ts) |
 | Display downscaling | Lanczos3 resampling before development at the displayed size | [resample.ts](../src/engine/resample.ts) |
 

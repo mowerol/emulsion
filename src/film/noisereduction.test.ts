@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { expect, it } from 'vitest';
 import { defaultRecipe, normalizeRecipe, resetSection } from './recipe';
-import { CHROMA_ONLY, NOISE_DEFAULTS, effectiveProfiled, noiseBlend, noiseEnabled, profiledEnabled } from './noisereduction';
+import { CHROMA_ONLY, NOISE_DEFAULTS, NOISE_MODELS, decodeOf, decodeParts, effectiveProfiled, noiseBlend, noiseDefaultsFor, noiseEnabled, noiseModelSupports, normalizeNoiseReduction, profiledEnabled } from './noisereduction';
 import { applyPreset } from './presets';
 
 it('keeps old photos off and preserves noise reduction through sidecar and Detail presets', () => {
@@ -44,3 +44,60 @@ it('starts new RAWs with colour noise reduction and leaves older edits as they w
   expect(resetSection(edited, 'noise')).toEqual({ ...edited, profiledDenoise: 'auto' });
   expect(resetSection(edited, 'detail')).toEqual({ ...edited, sharpen: fresh.sharpen });
 });
+
+it('offers RawNIND and NoiseTamer, and opens edits saved with a model it does not know', () => {
+  expect(NOISE_MODELS.map(({ id }) => id)).toEqual(['rawnind-linear-v1', 'noisetamer-v1']);
+  expect(normalizeNoiseReduction({ enabled: true, amount: 80, model: 'noisetamer-v1' })?.model).toBe('noisetamer-v1');
+  expect(normalizeNoiseReduction({ enabled: true, amount: 80, model: 'emulsion-om3-v1' })).toEqual({ enabled: true, amount: 80, model: 'noisetamer-v1' });
+  expect(normalizeNoiseReduction({ enabled: true, amount: 80, model: 'something-else' })?.model).toBe('rawnind-linear-v1');
+  expect(noiseModelSupports('noisetamer-v1', 'bayer')).toBe(true);
+  expect(noiseModelSupports('noisetamer-v1', 'xtrans')).toBe(false);
+  expect(noiseModelSupports('rawnind-linear-v1', 'xtrans')).toBe(true);
+});
+
+it('turning it on starts an OM-3 photo with NoiseTamer, other cameras with RawNIND', () => {
+  const om3 = noiseDefaultsFor({ make: 'OM Digital Solutions', model: 'OM-3' });
+  expect(om3).toEqual({ enabled: false, amount: 100, model: 'noisetamer-v1' });
+  expect(noiseDefaultsFor({ make: 'OLYMPUS', model: 'OM-3 ' }).model).toBe('noisetamer-v1');
+  expect(noiseDefaultsFor({ make: 'OM Digital Solutions', model: 'OM-1' })).toEqual(NOISE_DEFAULTS);
+  expect(noiseDefaultsFor({ make: 'FUJIFILM', model: 'X-T5' })).toEqual(NOISE_DEFAULTS);
+  expect(noiseDefaultsFor(null)).toEqual(NOISE_DEFAULTS);
+  expect(NOISE_DEFAULTS.enabled).toBe(false);
+});
+
+it('decodes with hot pixel repair alongside or without the AI model', () => {
+  const r = defaultRecipe();
+  const ai = { ...NOISE_DEFAULTS, enabled: true, model: 'noisetamer-v1' as const };
+  expect(decodeOf(r)).toBeNull();
+  expect(decodeOf({ ...r, noiseReduction: ai })).toBe('noisetamer-v1');
+  expect(decodeOf({ ...r, hotPixels: true })).toBe('+hot-pixels');
+  expect(decodeOf({ ...r, noiseReduction: ai, hotPixels: true })).toBe('noisetamer-v1+hot-pixels');
+  // Off AI noise reduction is a plain decode, whatever its model.
+  expect(decodeOf({ ...r, noiseReduction: { ...ai, enabled: false }, hotPixels: true })).toBe('+hot-pixels');
+  expect(decodeOf({ ...r, rawCa: true })).toBe('+raw-ca');
+  expect(decodeOf({ ...r, noiseReduction: ai, hotPixels: true, rawCa: true })).toBe('noisetamer-v1+hot-pixels+raw-ca');
+  for (const d of [null, 'rawnind-linear-v1', '+hot-pixels', '+raw-ca', 'noisetamer-v1+hot-pixels', 'noisetamer-v1+raw-ca', '+hot-pixels+raw-ca', 'noisetamer-v1+hot-pixels+raw-ca']) {
+    const { model, hotPixels, rawCa } = decodeParts(d);
+    expect(`${model ?? ''}${hotPixels ? '+hot-pixels' : ''}${rawCa ? '+raw-ca' : ''}` || null).toBe(d);
+  }
+  expect(decodeParts('+hot-pixels')).toEqual({ model: null, hotPixels: true, rawCa: false });
+});
+
+it('keeps hot pixel repair through saving, and resets it with noise reduction', () => {
+  const on = normalizeRecipe(JSON.parse(JSON.stringify({ ...defaultRecipe(), hotPixels: true })))!;
+  expect(on.hotPixels).toBe(true);
+  expect(normalizeRecipe({ ...defaultRecipe(), hotPixels: 'yes' })!.hotPixels).toBeUndefined();
+  // Edits saved before it existed open without it.
+  expect('hotPixels' in normalizeRecipe(defaultRecipe())!).toBe(false);
+  expect(resetSection(on, 'noise').hotPixels).toBeUndefined();
+});
+
+it('keeps colour fringe correction through saving, and resets it with the lens corrections', () => {
+  const on = normalizeRecipe(JSON.parse(JSON.stringify({ ...defaultRecipe(), rawCa: true })))!;
+  expect(on.rawCa).toBe(true);
+  expect('rawCa' in normalizeRecipe({ ...defaultRecipe(), rawCa: 1 })!).toBe(false);
+  expect('rawCa' in normalizeRecipe(defaultRecipe())!).toBe(false);
+  expect(resetSection(on, 'lens').rawCa).toBeUndefined();
+  expect(resetSection(on, 'noise').rawCa).toBe(true);
+});
+

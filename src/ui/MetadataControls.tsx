@@ -190,6 +190,5 @@ export const MetadataControls = memo(function MetadataControls() {
           value={shared.fields[f.id] ?? ''} mixed={shared.fields[f.id] === null} />)}
       </MetaGroupFold>;
     })}
-    <p className="hint">Ratings and metadata save in the catalog. Settings → Catalog can also share them with other apps through XMP sidecars.</p>
   </div>;
 });

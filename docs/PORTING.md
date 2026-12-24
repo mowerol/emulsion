@@ -58,5 +58,6 @@ Paths are as of darktable 5.x; check the current tree before porting.
 | Input (film scans) | darktable `src/iop/negadoctor.c` | Invert real colour negative scans |
 | Input (RAW) | LibRaw | Decoding, including Fuji X-Trans and OM System files |
 | Noise reduction | darktable `src/iop/denoiseprofile.c` | **Planned**, wavelets with the camera noise profiles first; see [plans/noise-reduction.md](plans/noise-reduction.md) |
-| Hot pixels | darktable `src/iop/hotpixels.c` | **Planned**, in the RAW decode before demosaic |
+| Hot pixels | darktable `src/iop/hotpixels.c` | Ported (`src-tauri/src/hotpixels.rs`), in the RAW decode before demosaic and before the Bayer denoiser; one switch at upstream's defaults |
+| Colour fringes | darktable `src/iop/cacorrect.c` (from RawTherapee) | Ported (`src-tauri/native/cacorrect.cpp`), on the Bayer mosaic before demosaic and after the Bayer denoiser; one switch |
 | Raw denoise | darktable `src/iop/rawdenoise.c` | **Planned**, five-band wavelet denoise on the CFA |

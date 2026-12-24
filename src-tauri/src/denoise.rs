@@ -109,45 +109,9 @@ impl Denoiser {
         provider: Provider,
         cache: &Path,
     ) -> Result<Self, String> {
-        let bytes = std::fs::read(model).map_err(|e| format!("Read model: {e}"))?;
-        let actual = format!("{:x}", Sha256::digest(&bytes));
-        if actual != MODEL_SHA256 {
-            return Err(format!(
-                "Wrong RawNIND model: expected {MODEL_SHA256}, got {actual}. Run tools/denoise/setup.py."
-            ));
-        }
-        if !runtime.is_file() {
-            return Err(format!(
-                "ONNX Runtime library not found: {}",
-                runtime.display()
-            ));
-        }
-        // The serialized worker selects the library before any ORT API call.
-        ort::init_from(runtime).map_err(|e| e.to_string())?.commit();
-        let mut builder = Session::builder()
-            .map_err(|e| e.to_string())?
-            .with_optimization_level(GraphOptimizationLevel::Level3)
-            .map_err(|e| e.to_string())?
-            .with_intra_threads(4)
-            .map_err(|e| e.to_string())?;
-        if matches!(provider, Provider::Coreml) {
-            if !cfg!(target_os = "macos") {
-                return Err("CoreML requires macOS".into());
-            }
-            std::fs::create_dir_all(cache).map_err(|e| e.to_string())?;
-            builder = builder
-                .with_execution_providers([CoreML::default()
-                    .with_model_format(ModelFormat::MLProgram)
-                    .with_static_input_shapes(true)
-                    .with_model_cache_dir(cache.join(MODEL_SHA256).display().to_string())
-                    .build()
-                    .error_on_failure()])
-                .map_err(|e| e.to_string())?;
-        }
-        let session = builder
-            .commit_from_memory(&bytes)
-            .map_err(|e| e.to_string())?;
-        Ok(Self { session })
+        Ok(Self {
+            session: open_session(runtime, model, MODEL_SHA256, provider, cache)?,
+        })
     }
 
     /// Explicit provider selection keeps CPU/CoreML comparisons honest. The
@@ -182,6 +146,51 @@ impl Denoiser {
             progress,
         )
     }
+}
+
+/// Build a session for a pinned model, with the same CoreML options as the linear path.
+fn open_session(
+    runtime: &Path,
+    model: &Path,
+    expected: &str,
+    provider: Provider,
+    cache: &Path,
+) -> Result<Session, String> {
+    let bytes = std::fs::read(model).map_err(|e| format!("Read model: {e}"))?;
+    let actual = format!("{:x}", Sha256::digest(&bytes));
+    if actual != expected {
+        return Err(format!(
+            "Wrong AI model: expected {expected}, got {actual}. Reinstall the model."
+        ));
+    }
+    if !runtime.is_file() {
+        return Err(format!("ONNX Runtime library not found: {}", runtime.display()));
+    }
+    // The serialized worker selects the library before any ORT API call.
+    ort::init_from(runtime).map_err(|e| e.to_string())?.commit();
+    let mut builder = Session::builder()
+        .map_err(|e| e.to_string())?
+        .with_optimization_level(GraphOptimizationLevel::Level3)
+        .map_err(|e| e.to_string())?
+        .with_intra_threads(4)
+        .map_err(|e| e.to_string())?;
+    if matches!(provider, Provider::Coreml) {
+        if !cfg!(target_os = "macos") {
+            return Err("CoreML requires macOS".into());
+        }
+        std::fs::create_dir_all(cache).map_err(|e| e.to_string())?;
+        builder = builder
+            .with_execution_providers([CoreML::default()
+                .with_model_format(ModelFormat::MLProgram)
+                .with_static_input_shapes(true)
+                .with_model_cache_dir(cache.join(expected).display().to_string())
+                .build()
+                .error_on_failure()])
+            .map_err(|e| e.to_string())?;
+    }
+    builder
+        .commit_from_memory(&bytes)
+        .map_err(|e| e.to_string())
 }
 
 // Upstream's periodic reflection (does not repeat the edge pixel).

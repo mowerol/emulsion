@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { useEffect, useRef, useState } from 'react';
-import { noiseEnabled } from '../film/noisereduction';
+import { decodeOf } from '../film/noisereduction';
 import { framePixels, resolveFrame } from '../film/crop';
 import type { Recipe } from '../film/recipe';
 import type { Photo } from '../library/store';
@@ -91,7 +91,7 @@ export function usePhotoRenders({ photos, recipeFor, size }: {
         const mark = JSON.stringify(recipe) + `|${p.white}|${p.seed}`;
         const canvas = canvases.current.get(id);
         if (!canvas || drawn.current.get(id) === mark) continue;
-        const key = `${p.path}|${p.white}|noise:${noiseEnabled(recipe)}`;
+        const key = `${p.path}|${p.white}|noise:${decodeOf(recipe) ?? ''}`;
         let d = decoded.current.get(id);
         if (d === 'failed') continue;
         if (!d || d.key !== key) {

@@ -13,7 +13,7 @@
 import { RemoveQueue, removeContext, removalIdentity, type RemoveState, type RemoveContext } from './removequeue';
 import type { PatchRequest } from './remove';
 import type { CaptureInfo } from '../backend/api';
-import { noiseEnabled } from '../film/noisereduction';
+import { decodeOf } from '../film/noisereduction';
 import { Engine, type HalfImage, type Source, type View, type CaptureWork } from './engine';
 import { InputMode } from './params';
 import { PanPreview } from './panpreview';
@@ -104,11 +104,11 @@ export interface FrameState {
   maskShow: number | null;
   retouchShow: number;
   detailOrder: typeof Engine.detailOrder;
-  /** Changes when the histogram must be counted again; `histogramFor` names the photo. */
-  histogram: string;
+  /** Changes when the histogram must be counted again; `histogramFor` names the photo. Null never counts (the compare view). */
+  histogram: string | null;
   histogramFor: string;
-  /** Changes when idle preparation should start again. */
-  prepare: string;
+  /** Changes when idle preparation should start again. Null never prepares (the compare view). */
+  prepare: string | null;
 }
 
 export type ToLoop =
@@ -143,7 +143,7 @@ export interface FrameStat { seq: number; start: number; cpu: number; done: numb
 export interface CaptureState { cache: Engine['captureCacheStat']; work: CaptureWork; memory?: FrameStat['memory']; census?: CensusRow[] }
 
 export type FromLoop =
-  | { type: 'removeSource'; id: number; path: string; noise: boolean; capture: boolean }
+  | { type: 'removeSource'; id: number; path: string; noise: string | null; capture: boolean }
   | { type: 'removeInfer'; id: number; request: PatchRequest }
   | { type: 'removeCached'; id: number; key: string }
   | { type: 'removeCapture'; id: number; path: string; width: number; height: number }
@@ -351,7 +351,7 @@ export class DevelopLoop {
       else {
         if (!active.origin) throw Error('Remove needs the original photo.');
         const result = await this.removalCall<{ img: HalfImage; capture?: CaptureInfo }>({ type: 'removeSource', path: active.origin,
-          noise: noiseEnabled(recipe), capture: recipe.captureSharpening > 0 });
+          noise: decodeOf(recipe), capture: recipe.captureSharpening > 0 });
         if (!this.removals.wants(context, request)) return undefined;
         src = { ...this.engine.sourceFromHalf(result.img), origin: active.origin };
         owned = true;

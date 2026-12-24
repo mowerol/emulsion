@@ -1,4 +1,4 @@
-import { NoiseReductionControls, ProfiledDenoiseControls } from './NoiseReduction';
+import { HotPixelsControl, NoiseReductionControls, ProfiledDenoiseControls } from './NoiseReduction';
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { TreatmentControls } from './TreatmentControls';
 import { LookLutSummary } from './LookCreator';
@@ -15,6 +15,7 @@ import type { ToneCurve } from '../film/curve';
 import { Blend, ClipboardPaste, Copy, Ellipsis, Eraser, Redo2, RotateCcw, Shuffle, SlidersHorizontal, Sparkle, SquareDashedMousePointer, SwatchBook, Tags, Undo2, type LucideIcon } from 'lucide-react';
 import { CameraColourWarning } from './CameraProfile';
 import { TransformControls, transformSummary } from './TransformControls';
+import { CheckRow, Help } from './ControlRow';
 import { LensControls } from './LensControls';
 import { ColourGradingControls } from './ColourGrading';
 import { COLOR_CHANNELS, CURRENT_COLOR_VERSION, DEFAULT_STOCK, SLIDER, SLIDERS, defaultRecipe, filmGrainReference, glowFilterOf, grainTypeOf, withGlowFilter, sliderApplies, uneditedRecipe, normalizeRecipe, withColorValue, type ColorAdjust, resetAdjustments, resetSection, sectionChanged, sliderDefault, withSettingsFrom, withSlider, type Recipe, type SectionId, type SliderDef } from '../film/recipe';
@@ -23,7 +24,7 @@ import { ScannerFinishControls } from './ScannerFinish';
 import { FILM_STOCK, filmAmountFor } from '../engine/filmgrain';
 import { STOCK } from '../film/stocks';
 import {
-  activePhoto, restoreRecoveredFamily, openCopySettings, editActive, editRecipes, pasteSettings, redo, showToast, targets, undo, useApp,
+  activePhoto, developComparePhoto, restoreRecoveredFamily, openCopySettings, editActive, editRecipes, pasteSettings, redo, showToast, targets, undo, useApp,
 } from '../library/store';
 import { MOD, Segmented } from './common';
 import { PhotoInfo } from './PhotoInfo';
@@ -245,15 +246,14 @@ function GlowFilterMenu({ recipe }: { recipe: Recipe | null }) {
   );
 }
 
-/** Film grain renders typical film (engine/filmgrain.ts TYPICAL_FILM): what Amount 50 means, and a
+/** Film grain renders typical film (engine/filmgrain.ts TYPICAL_FILM; FILM_AMOUNT_HINT says what Amount means): a
  * reshuffle that draws the grains afresh (the same film; its strength and texture don't change). */
 function GrainFilmNote({ recipe }: { recipe: Recipe | null }) {
   return (
     <div className="grain-film-row">
-      <p className="hint grain-film-note">Amount 50 is typical film at this speed.</p>
-      <button type="button" className="icon-btn grain-reshuffle" disabled={!recipe} aria-label="Reshuffle the grain" data-tip="Reshuffle: a new draw of the same grain"
+      <button type="button" className="btn small grain-reshuffle" disabled={!recipe} title="A new random pattern of the same grain"
         onClick={() => editActive((r) => ({ ...(r ?? defaultRecipe()), grainSeed: (r?.grainSeed ?? 0) + 1 }), 'Grain reshuffle')}>
-        <Shuffle size={14} aria-hidden="true" />
+        <Shuffle size={13} aria-hidden="true" /> Reshuffle grain
       </button>
     </div>
   );
@@ -498,7 +498,7 @@ export function Panel() {
   const view = useApp((s) => s.view);
   const photo = useApp(activePhoto);
   const total = useApp((s) => s.photos.length);
-  const selectedCount = useApp((s) => s.selected.size);
+  const selectedCount = useApp(s => developComparePhoto(s) ? 1 : s.selected.size);
   const clipboard = useApp((s) => s.clipboard);
   const history = useApp((s) => s.history);
   const recipe = photo?.recipe ?? null;
@@ -548,17 +548,17 @@ export function Panel() {
     curve: <CurveEditor curve={base.curve} disabled={false} onChange={setCurve} />,
     color: <ColorControls recipe={base} />,
     grading: <ColourGradingControls recipe={base} />,
-    noise: <><ProfiledDenoiseControls recipe={base} raw={photo.raw} camera={photo.camera} /><NoiseReductionControls recipe={base} path={photo.path} raw={photo.raw} /></>,
-    lens: photo.raw ? <LensControls recipe={base} metadata={photo.lens} /> : <p className="hint">Lens corrections are available for RAW photos.</p>,
+    noise: <><NoiseReductionControls recipe={base} path={photo.path} raw={photo.raw} camera={photo.camera} /><ProfiledDenoiseControls recipe={base} raw={photo.raw} camera={photo.camera} /><HotPixelsControl recipe={base} raw={photo.raw} /></>,
+    lens: photo.raw ? <LensControls recipe={base} metadata={photo.lens} camera={photo.camera} /> : <p className="hint">Lens corrections are available for RAW photos.</p>,
     transform: <TransformControls recipe={base} />,
     'wb-tools': <WhiteBalanceControls recipe={base} white={photo.white} autoWhite={photo.camera?.autoWhite} presetWhites={photo.camera?.presetWhites} toolsOnly />,
     'detail-order': <DetailOrderToggle />,
     'grain-speed': <GrainSpeed recipe={base} />,
     'grain-type': <GrainType recipe={base} />,
     'glow-filter': <GlowFilterMenu recipe={base} />,
-    'ai-noise-tools': <NoiseReductionControls recipe={base} path={photo.path} raw={photo.raw} hideAmount />,
+    'ai-noise-tools': <NoiseReductionControls recipe={base} path={photo.path} raw={photo.raw} camera={photo.camera} hideAmount />,
     'look-picker': <TreatmentControls key={photoId(photo)} photo={photo} hideAmount />,
-    'lens-tools': photo.raw ? <LensControls recipe={base} metadata={photo.lens} toolsOnly /> : <p className="hint">Lens corrections are available for RAW photos.</p>,
+    'lens-tools': photo.raw ? <LensControls recipe={base} metadata={photo.lens} camera={photo.camera} toolsOnly /> : <p className="hint">Lens corrections are available for RAW photos.</p>,
     'transform-tools': <TransformControls recipe={base} toolsOnly />,
   };
   const sections: Record<string, ReactNode> = {
@@ -586,14 +586,15 @@ export function Panel() {
     optics: <Section id="optics" title="Optics" onReset={resetFor(grouped ? 'refine-optics' : 'optics', 'Optics', 'optics')}><div className="sliders">{sliderRows(sliderGroup('optics').filter(k => k === 'halation' || k === 'halationSize'))}<GlowFilterMenu recipe={base} />{sliderRows(sliderGroup('optics').filter(k => k !== 'halation' && k !== 'halationSize'))}</div></Section>,
     grain: <Section id="grain" title="Grain" onReset={resetFor('grain', 'Grain')}><div className="sliders"><GrainType recipe={base} /><GrainSpeed recipe={base} /></div>{grainTypeOf(base) === 'film' && <GrainFilmNote recipe={base} />}{rows(sliderGroup('grain').filter(k => sliderApplies(SLIDER[k], base)))}</Section>,
     noise: !editing && <Section id="noise" title="Noise reduction" onReset={resetFor('noise', 'Noise reduction')}>
+      <NoiseReductionControls recipe={base} path={photo.path} raw={photo.raw} camera={photo.camera} />
       <ProfiledDenoiseControls recipe={base} raw={photo.raw} camera={photo.camera} />
-      <NoiseReductionControls recipe={base} path={photo.path} raw={photo.raw} />
+      <HotPixelsControl recipe={base} raw={photo.raw} />
     </Section>,
-    lens: photo.raw && <Section id="lens" title="Lens corrections" summary={photo.lens?.correction ? (base.lens?.enabled === false ? 'Off' : 'Embedded profile') : 'No profile'} onReset={resetFor('lens', 'Lens')}><LensControls recipe={base} metadata={photo.lens} /></Section>,
+    lens: photo.raw && <Section id="lens" title="Lens corrections" summary={photo.lens?.correction ? (base.lens?.enabled === false ? 'Off' : 'Embedded profile') : 'No profile'} onReset={resetFor('lens', 'Lens')}><LensControls recipe={base} metadata={photo.lens} camera={photo.camera} /></Section>,
     transform: <Section id="transform" title="Transform" summary={transformSummary(base.transform)} onReset={resetFor('transform', 'Transform')}><TransformControls recipe={base} /></Section>,
     keywords: grouped && !editing && <Section id="keywords" title="Keywords"><KeywordControls /></Section>,
     keywordlist: grouped && !editing && <Section id="keywordlist" title="Keyword List"><KeywordList /></Section>,
-    metadata: grouped && !editing && <Section id="metadata" title="Metadata"><MetadataControls /></Section>,
+    metadata: grouped && !editing && <Section id="metadata" title="Metadata" actions={<Help about="metadata">Ratings and metadata are saved in the catalog. To share them with other apps through XMP sidecars, use Settings → Catalog.</Help>}><MetadataControls /></Section>,
     masks: <Section id="masks" title="Masks" summary={recipe?.masks.length ? `${recipe.masks.length} ${recipe.masks.length === 1 ? 'mask' : 'masks'}` : 'None'} onReset={resetFor('masks', 'Masks')}><MaskControls /></Section>,
     crop: !grouped && <Section id="crop" title="Crop" summary={cropSummary(recipe?.crop ?? null)} onReset={resetFor('crop', 'Crop')}><CropControls recipe={recipe} /></Section>,
   };
@@ -673,9 +674,7 @@ export function Panel() {
 function DetailOrderToggle() {
   const order = useDetailOrder(s => s.order);
   return (
-    <label className="detail-order-toggle" title="Trial: measure Texture's detail in log lightness before Exposure (faster Exposure and tone drags with Texture on; a slightly different look from darktable's order)">
-      <input type="checkbox" checked={order === 'log'} onChange={e => setDetailOrder(e.target.checked ? 'log' : 'darktable')} />
-      <span>Texture and Clarity before Exposure (trial)</span>
-    </label>
+    <CheckRow label="Texture before Exposure" status="Trial" checked={order === 'log'} onChange={on => setDetailOrder(on ? 'log' : 'darktable')}
+      help="Works out Texture and Clarity before Exposure. Exposure and tone sliders respond faster with Texture on, and the look is slightly different." />
   );
 }

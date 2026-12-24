@@ -30,6 +30,8 @@ Input modes (`engine/params.ts`, `InputMode`):
 
 ### Stages
 
+Remove colour fringes (`recipe.rawCa`, Bayer RAWs, off unless switched on) works in the decode: `native/cacorrect.cpp` measures how far red and blue sit from green across the frame and resamples them on the mosaic, before LibRaw demosaics it. Each colour's correction is kept only when it clearly lines the colour up better towards the corners. With NoiseTamer the shifts are measured on the denoised mosaic and applied to the original too (`noise_cache.rs`). `decodeOf` carries it as `+raw-ca` in every decode cache key, and the camera metadata's `rawCa` says whether the photo was corrected; the engine then leaves the lens profile's colour alignment out.
+
 RAW sources first pass through cached embedded lens correction (`engine/lenscorrection.ts`, `lenscorrect.frag.glsl`), after capture sharpening but before all analysis maps and creative edits. Rust's bounded TIFF/maker-note reader supplies Fuji/Sony/Olympus/Panasonic/DNG profiles (Panasonic: distortion only, from the RW2's DistortionInfo) in the decoder payload. The pass recovers white-balanced camera RGB with the decoder's matrix, applies source-space vignette gain and per-channel radial bilinear resampling, then returns to Rec.2020. RAW working values retain their sign until after this pass so camera channels can be reconstructed. The correction is on by default, independently switchable per photo; DNG's combined warp has one switch/strength as upstream. Camera JPEG previews are never corrected twice: edited RAW thumbnails and stock previews decode a small RAW instead.
 
 Sony geometry/CA and vignetting have independent 2–16-point counts. The ZV-1 records 11 geometry/CA points and 16 vignette points; the reader retains both complete tables and the spline builder uses each table's own count in darktable's knot convention. This is an agreed extension to the pinned upstream reader's matching-count requirement. The GPU already carries separate knot arrays and counts, so preview and export share the same model without changing the shader or correction formulas.
@@ -369,13 +371,20 @@ client sends them to the worker's copies of the stores (`provideLut`, `adoptUser
 
 ## RAW files
 
-RAW noise reduction runs locally through RawNIND/ONNX Runtime on demand, before
-capture sharpening and lens correction. `noise_cache.rs` serializes inference,
+RAW noise reduction runs locally through RawNIND or NoiseTamer on ONNX Runtime on demand,
+before capture sharpening and lens correction. `noise_cache.rs` serializes inference,
 retains one full-resolution source/result pair in memory and bounds its disk cache
-to 4 GiB and admits sources up to 128 MP. Full-resolution payloads pack borrowed
-RGB32F planes directly into their final RGBA16F buffer, avoiding float-plane clones. Identity includes canonical source path, size, nanosecond mtime, decode
-version/baseline and pinned model hash; amount and virtual-copy identity do not
-rerun inference. CoreML falls back to CPU on initialization or inference failure.
+to 4 GiB and admits sources up to 128 MP. Both are pinned downloads. RawNIND
+denoises the demosaiced scene-linear RGB. NoiseTamer (any Bayer camera) is a separate program, not part of Emulsion: `noisetamer.rs` writes the mosaic to a file, black at 0 and white at 1, with
+the camera, ISO and the photo's noise (`photo_noise.rs`), runs the program, and puts the clean mosaic it gives back into
+the CFA, which a second LibRaw decode demosaics and white-balances. The program stops when Emulsion does. The denoised CFA keeps
+fractions of a raw count: `emu_raw_decode_cfa` scales it with the black and white levels to
+fill LibRaw's 16-bit input, since whole counts left colour patches in near-black shadows. It is Bayer-only; the
+decoder reports the CFA layout and X-Trans files are refused. An OM-3 photo starts with NoiseTamer (`noiseDefaultsFor`); other cameras start with RawNIND. Full-resolution payloads
+pack borrowed RGB32F planes directly into their final RGBA16F buffer, avoiding
+float-plane clones. Identity includes canonical source path, size, nanosecond mtime,
+decode version/baseline and the pinned model (or NoiseTamer's version); amount and virtual-copy identity do
+not rerun inference. CoreML falls back to CPU on initialization or inference failure.
 The runtime session is explicitly released on application exit.
 
 When requested, decoder payload flag 8 appends a second RGBA16F pixel array after
@@ -390,7 +399,7 @@ The setting is off for legacy/new photos, RAW only, and travels with Detail pres
 copy/paste, undo/redo and sidecars. The enabled amount starts at 100.
 
 Assets are resolved from `EMULSION_DENOISE_ASSETS`, the in-app download
-(`app_data_dir()/ai-models`: darktable-ai's `rawdenoise-nind` package and the ONNX Runtime
+(`app_data_dir()/ai-models`: darktable-ai's `rawdenoise-nind` package, `noisetamer-1.0.0`, and the ONNX Runtime
 shared with masks and Remove, fetched only from the panel's sized Download button), then
 `setup.py` folders: `app_data_dir()/denoise`, `resource_dir()/denoise` or the development
 probe assets directory. Turning the setting on without a model offers the download instead;

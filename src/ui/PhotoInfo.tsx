@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { photoName } from '../library/copies';
 import { memo } from 'react';
-import { useActivePhotoFacts, useApp } from '../library/store';
+import { developComparePhoto, useActivePhotoFacts, useApp } from '../library/store';
 import { MarkControls } from './common';
 
 /** File information and selection marks, shared by the Workflow footer and Classic panel. */
 export const PhotoInfo = memo(function PhotoInfo({ toolbar = false, hint }: { toolbar?: boolean; hint?: string }) {
   const photo = useActivePhotoFacts(), active = useApp(s => s.active), total = useApp(s => s.photos.length);
-  const selected = useApp(s => s.selected.size);
+  const selected = useApp(s => developComparePhoto(s) ? 1 : s.selected.size);
   if (!photo) return null;
   const frame = `Frame ${active + 1} of ${total}, ${photoName(photo)}${photo.pair ? ' (with its JPEG)' : ''}`;
   return <div className={toolbar ? 'photo-info-bar' : 'order'} aria-label="Photo information">
