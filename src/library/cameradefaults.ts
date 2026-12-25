@@ -8,6 +8,7 @@
 // JPEGs and other ordinary photos are left alone: their camera has already developed them.
 import { create } from 'zustand';
 import { applyPreset, type Preset } from '../film/presets';
+import { NOISE_MODELS, noiseModelOf } from '../film/noisereduction';
 import { setRawDefault, uneditedRecipe, type Recipe, type UneditedPhoto } from '../film/recipe';
 import { getSetting, setSetting } from './appsettings';
 import { photoCamera } from './cameras';
@@ -85,18 +86,38 @@ setRawDefault((photo, builtin) => {
   const key = `${preset.id}|${photo.capture?.simulation ?? ''}`;
   let recipe = recipes.get(key);
   if (!recipe) recipes.set(key, recipe = applyPreset(preset, builtin()));
-  return recipe;
+  return photo.path && refused.has(photo.path) && bayerOnly(recipe) ? withoutNoise(recipe) : recipe;
 });
 
-// Thumbnails of unedited photos, without AI Noise Reduction: it can't be seen at that size, and
-// would run on every photo scrolled past.
+// A default for all cameras can name a model made for Bayer sensors (NoiseTamer), and only decoding
+// a RAW tells its sensor. Photos it was refused for go without AI Noise Reduction, instead of not opening.
+const refused = new Set<string>();
+const bayerOnly = (r: Recipe) => !!NOISE_MODELS.find(m => m.id === noiseModelOf(r))?.bayerOnly;
+/** After a decode failed: whether that was a camera default's model refusing this photo's sensor
+ * (src-tauri noise_cache.rs `bayer_shot`). If so `uneditedRecipe` now leaves it out: decode again. */
+export function defaultNoiseRefused(photo: UneditedPhoto & { recipe: Recipe | null }, error: unknown): boolean {
+  if (photo.recipe || !photo.path || !String(error).includes('Bayer RAWs only') || !defaultPresetFor(photo) || !bayerOnly(uneditedRecipe(photo))) return false;
+  refused.add(photo.path);
+  useCameraDefaults.setState(s => ({ version: s.version + 1 }));
+  return true;
+}
+
 const quiet = new WeakMap<Recipe, Recipe>();
+/** `r` without AI Noise Reduction, the same object each time. */
+function withoutNoise(r: Recipe): Recipe {
+  let out = quiet.get(r);
+  if (!out) quiet.set(r, out = { ...r, noiseReduction: null });
+  return out;
+}
+// Thumbnails go without AI Noise Reduction and hot pixel repair: neither can be seen at that size,
+// and they would run on every photo scrolled past.
+const small = new WeakMap<Recipe, Recipe>();
 /** What an unedited photo's thumbnail is developed with; null shows the camera's own preview. */
 export function uneditedThumbRecipe(photo: UneditedPhoto): Recipe | null {
   if (!defaultPresetFor(photo)) return null;
   const recipe = uneditedRecipe(photo);
-  if (!recipe.noiseReduction?.enabled) return recipe;
-  let out = quiet.get(recipe);
-  if (!out) quiet.set(recipe, out = { ...recipe, noiseReduction: null });
+  if (!recipe.noiseReduction?.enabled && !recipe.hotPixels) return recipe;
+  let out = small.get(recipe);
+  if (!out) small.set(recipe, out = { ...recipe, noiseReduction: null, hotPixels: undefined });
   return out;
 }

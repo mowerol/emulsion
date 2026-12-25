@@ -37,11 +37,15 @@ export function spline(knots: number[], values: number[], x: number): number {
   return values[values.length-1];
 }
 export interface LensSpline { knots: number[]; factors: Vec3[]; vigKnots: number[]; vig: number[] }
-export function lensSpline(c: EmbeddedCorrection, width: number, height: number, settings: LensAdjust | null = null): LensSpline | null {
+/**
+ * The profile as radial splines. `rawCa`: the photo's colour fringes were already corrected on its sensor
+ * data (CameraMetadata.rawCa), so red and blue follow green here, a DNG's per-plane warp included.
+ */
+export function lensSpline(c: EmbeddedCorrection, width: number, height: number, settings: LensAdjust | null = null, rawCa = false): LensSpline | null {
   const p = settings ?? LENS_DEFAULTS;
   if (!p.enabled) return null;
   const support = lensSupport(c);
-  const dist = p.distortion && support.distortion, ca = p.ca && support.ca, vignette = p.vignette && support.vignette;
+  const dist = p.distortion && support.distortion, ca = p.ca && support.ca && !rawCa, vignette = p.vignette && support.vignette;
   if (!dist && !ca && !vignette) return null;
   const n = c.kind === 'sony' ? c.distortion.length : 16;
   const knots: number[] = [], factors: Vec3[] = [], vigKnots: number[] = [], vig: number[] = [];
@@ -87,7 +91,7 @@ export function lensSpline(c: EmbeddedCorrection, width: number, height: number,
       const poly=(a:number[])=>a[0]+r2*(a[1]+r2*(a[2]+r2*a[3]));
       // darktable's DNG warp combines geometry and per-plane colour alignment and
       // exposes one strength (not independent red/blue CA fine tuning).
-      if(dist && c.warp) f=[0,1,2].map(channel=>1+p.distortionAmount*(poly(c.warp![c.warp!.length===3?channel:0])-1)) as Vec3;
+      if(dist && c.warp) f=[0,1,2].map(channel=>1+p.distortionAmount*(poly(c.warp![c.warp!.length===3?(rawCa?1:channel):0])-1)) as Vec3;
       if(vignette && c.vignette) {const a=c.vignette;const dv=r2*(a[0]+r2*(a[1]+r2*(a[2]+r2*(a[3]+r2*a[4]))));v=1/(1+p.vignetteAmount*dv);}
     }
     factors.push(f);vig.push(v);

@@ -39,6 +39,11 @@ export interface Recipe {
   noiseReduction: import('./noisereduction').NoiseReduction | null;
   /** denoise (profiled): a setting, null (off) or 'auto' (the photo kind's default; see noisereduction.ts). */
   profiledDenoise?: import('./noisereduction').ProfiledSetting;
+  /** Hot pixel repair on a RAW's sensor data before demosaicing (src-tauri hotpixels.rs). Absent is off. */
+  hotPixels?: boolean;
+  /** Colour fringes (lateral chromatic aberration) corrected on a Bayer RAW's sensor data before
+   * demosaicing, measured from the photo itself (src-tauri native/cacorrect.cpp). Absent is off. */
+  rawCa?: boolean;
   v: typeof RECIPE_VERSION;
   /** Processing follows each HDR control independently, including partial copies and presets. */
   toneVersions?: ToneVersions;
@@ -204,7 +209,7 @@ export function normalizeColor(input: unknown): ColorAdjust | null {
   });
 }
 
-export type SliderKey = Exclude<keyof Recipe, 'filmVersion' | 'scanSharpening' | 'filmEdges' | 'filmSoftness' | 'grainType' | 'grainSeed' | 'toneVersions' | 'halationVersion' | 'glowVersion' | 'glowFilter' | 'sharpenVersion' | 'noiseReduction' | 'profiledDenoise' | 'v' | 'lookEnabled' | 'stock' | 'pack' | 'lookBlend' | 'push' | 'scanner' | 'scannerFromLook' | 'curve' | 'wb' | 'crop' | 'color' | 'grading' | 'lens' | 'transform' | 'masks' | 'retouch' | 'retouchScales' | 'lookSnapshot'>;
+export type SliderKey = Exclude<keyof Recipe, 'filmVersion' | 'scanSharpening' | 'filmEdges' | 'filmSoftness' | 'grainType' | 'grainSeed' | 'toneVersions' | 'halationVersion' | 'glowVersion' | 'glowFilter' | 'sharpenVersion' | 'noiseReduction' | 'profiledDenoise' | 'hotPixels' | 'rawCa' | 'v' | 'lookEnabled' | 'stock' | 'pack' | 'lookBlend' | 'push' | 'scanner' | 'scannerFromLook' | 'curve' | 'wb' | 'crop' | 'color' | 'grading' | 'lens' | 'transform' | 'masks' | 'retouch' | 'retouchScales' | 'lookSnapshot'>;
 
 export interface SliderDef {
   key: SliderKey;
@@ -360,6 +365,7 @@ export function defaultRecipe(stock: StockId = DEFAULT_STOCK, scanner: ScannerId
 
 /** What `uneditedRecipe` reads of a photo. */
 export interface UneditedPhoto {
+  path?: string;
   raw: boolean;
   capture?: { simulation?: string | null; camera?: string | null } | null;
   camera?: { make: string; model: string } | null;
@@ -420,7 +426,7 @@ const SECTION_FIELDS: Record<SectionId, (keyof Recipe)[]> = {
   curve: ['curve'],
   color: ['color'],
   grading: ['grading', 'shadows', 'saturation'],
-  lens: ['lens'],
+  lens: ['lens', 'rawCa'],
   whitebalance: ['wb'],
   exposure: ['exposure', 'contrast', 'toneCharacter', 'saturation', 'vibrance'],
   hdr: ['highlights', 'shadows', 'whites', 'blacks'],
@@ -428,7 +434,7 @@ const SECTION_FIELDS: Record<SectionId, (keyof Recipe)[]> = {
   'colour-basics': ['vibrance', 'saturation'],
   tone: SLIDERS.filter(d => d.group === 'adjust' && d.key !== 'vibrance' && d.key !== 'saturation').map(d => d.key),
   detail: ['sharpenVersion', ...SLIDERS.filter((d) => d.group === 'detail').map((d) => d.key)],
-  noise: ['noiseReduction', 'profiledDenoise'],
+  noise: ['noiseReduction', 'profiledDenoise', 'hotPixels'],
   optics: ['halationVersion', 'glowVersion', 'glowFilter', 'filmEdges', 'filmSoftness', ...SLIDERS.filter((d) => d.group === 'optics').map((d) => d.key)],
   grain: ['grainType', 'grainSeed', ...SLIDERS.filter((d) => d.group === 'grain').map((d) => d.key)],
 };
@@ -518,6 +524,8 @@ export function normalizeRecipe(input: unknown): Recipe | null {
   }
   // Sidecars from before it existed have no field: off, so they render as they did.
   out.profiledDenoise = normalizeProfiledDenoise(o.profiledDenoise);
+  if (o.hotPixels === true) out.hotPixels = true;
+  if (o.rawCa === true) out.rawCa = true;
   if (typeof o.scannerFromLook === 'boolean') out.scannerFromLook = o.scannerFromLook;
   // Missing means Standard in saved edits, even though new edits now select Film.
   out.grainType = o.grainType === 'film' ? 'film' : undefined;

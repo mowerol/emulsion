@@ -3,7 +3,7 @@ import { expect, it, vi } from 'vitest';
 vi.mock('./stillclient', () => ({ stillEngine: () => null, StillsLost: class extends Error {} }));
 vi.mock('./thumbs', () => ({ ensureCapture: vi.fn() }));
 // A 6000 × 4000 photo, decoded fitted to the edge asked for (as the Rust decoder does).
-vi.mock('../backend/api', () => ({
+vi.mock('../backend/api', () => ({ isTauri: () => false,
   loadImage: vi.fn(async (_path: string, edge: number) => {
     const s = Math.min(1, edge / 6000);
     return { width: Math.round(6000 * s), height: Math.round(4000 * s), fullWidth: 6000, fullHeight: 4000 };

@@ -94,7 +94,7 @@ function ShapeRow({ mask, shape, index }: { mask: Mask; shape: MaskShape; index:
             onChange={(v) => edit((s) => ({ ...s, opacity: v / 100 }), 'Shape opacity', true)} onReset={() => edit((s) => ({ ...s, opacity: 1 }), 'Shape opacity')} />
           {shape.kind === 'gradient' ? <GradientFields shape={shape} edit={edit} /> : shape.kind === 'ellipse' ? <EllipseFields shape={shape} edit={edit} />
             : shape.kind === 'object' ? <ObjectFields mask={mask} shape={shape} />
-            : shape.kind === 'sky' ? <p className="hint">Use Add or Subtract with a brush to refine the sky. Feather follows edges in the photo.</p>
+            : shape.kind === 'sky' ? <p className="hint">Refine the sky by adding or subtracting a brush.</p>
             : <p className="hint">{shape.strokes.length} {shape.strokes.length === 1 ? 'stroke' : 'strokes'}</p>}
         </div>
       )}
@@ -138,7 +138,7 @@ function ObjectFields({ mask, shape }: { mask: Mask; shape: ObjectShape }) {
   const kept = shape.prompts.filter((p) => p.label === 1).length;
   const left = shape.prompts.length - kept;
   return <>
-    <p className="hint">{kept} {kept === 1 ? 'click' : 'clicks'} in{left ? `, ${left} out` : ''} · {shape.raster.w} × {shape.raster.h}</p>
+    <p className="hint">{kept} {kept === 1 ? 'click' : 'clicks'} in{left ? `, ${left} out` : ''}</p>
     <button type="button" className="btn" aria-pressed={tool?.kind === 'object'} onClick={() => {
       setMaskUi({ selected: mask.id, shape: shape.id, tool: { kind: 'object', mode: 'add' }, pick: null });
       newObjectSession(shape.id);
@@ -153,7 +153,7 @@ function ObjectStatus() {
   const mb = (n: number) => `${Math.round(n / 1e6)} MB`;
   if (phase === 'missing') return (
     <div className="mask-object-status">
-      <p className="hint">Object selection uses darktable's SAM 2.1 model (Meta, Apache-2.0), run on this Mac. It is a one-off {mb(download)} download.</p>
+      <p className="hint">Select object needs a one-time {mb(download)} model download. Photos stay on this Mac.</p>
       <button type="button" className="btn" onClick={() => void installObjectModel()}>Download model</button>
     </div>
   );
@@ -331,7 +331,7 @@ export function MaskControls() {
           ))}
         </ul>
       )}
-      {!masks.length && !tool && <p className="hint">A mask applies its own exposure, white balance and colour to part of the photo. Select the sky or an object, paint a brush, or draw a gradient.</p>}
+      {!masks.length && !tool && <p className="hint">Edit just part of the photo: select the sky or an object, paint a brush, or draw a gradient.</p>}
       {selected && <MaskEditor mask={selected} />}
     </div>
   );

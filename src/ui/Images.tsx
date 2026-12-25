@@ -2,7 +2,7 @@
 import { usePhotoContextMenu, type PhotoContextHandler } from './PhotoMenu';
 import { photoId, photoName } from '../library/copies';
 import { memo, useLayoutEffect, useRef, useState } from 'react';
-import { setActive, setFilter, setImageSearch, sourcePhotos, useApp, useShown, type Photo } from '../library/store';
+import { developComparePhoto, pickDevelopCompare, setActive, setFilter, setImageSearch, sourcePhotos, useApp, useShown, type Photo } from '../library/store';
 import { ImageSearch } from './ImageSearch';
 import { NO_FILTER, isFiltering } from '../library/filter';
 import { FilterBar } from './FilterBar';
@@ -30,12 +30,15 @@ function FilterChips({ filter }: { filter: Filter }) {
   return <div className="filter-chips" aria-label="Active filters">{chips.map(c => <span key={c} className="filter-chip">{c}</span>)}</div>;
 }
 
-export const ImageFrame = memo(function ImageFrame({ photo, index, active, selected, contextMenu, original = false, preserveSelection = false }: { photo: Photo; index: number; active: boolean; selected: boolean; contextMenu: PhotoContextHandler; original?: boolean; preserveSelection?: boolean }) {
+export const ImageFrame = memo(function ImageFrame({ photo, index, active, selected, contextMenu, original = false, preserveSelection = false, reference = false, onPick }: {
+  photo: Photo; index: number; active: boolean; selected: boolean; contextMenu: PhotoContextHandler;
+  original?: boolean; preserveSelection?: boolean; reference?: boolean; onPick?: (index: number) => void;
+}) {
   const [ref, visible] = useVisible<HTMLButtonElement>('300px');
-  return <button ref={ref} type="button" data-index={index} aria-label={`Frame ${index + 1}, ${photoName(photo)}`} aria-current={active ? 'true' : undefined} aria-pressed={selected}
-    className={`image-frame${active ? ' active' : ''}${selected ? ' selected' : ''}${photo.flag === 'reject' ? ' rejected' : ''}`} title={[photo.copyId ? `${photo.rel} · ${photo.copyName}` : photo.rel, photo.recipe && recipeLabel(photo), photo.pair && 'RAW+JPG'].filter(Boolean).join('\n')}
+  return <button ref={ref} type="button" data-index={index} aria-label={`Frame ${index + 1}, ${photoName(photo)}`} aria-current={active ? 'true' : undefined} aria-pressed={onPick ? reference : selected}
+    className={`image-frame${active ? ' active' : ''}${selected ? ' selected' : ''}${reference ? ' compare-reference' : ''}${photo.flag === 'reject' ? ' rejected' : ''}`} title={[photo.copyId ? `${photo.rel} · ${photo.copyName}` : photo.rel, photo.recipe && recipeLabel(photo), photo.pair && 'RAW+JPG'].filter(Boolean).join('\n')}
     onContextMenu={e => contextMenu(e, index)}
-    onClick={e => setActive(index, e.shiftKey ? 'range' : e.metaKey || e.ctrlKey ? 'toggle' : preserveSelection ? 'preserve' : 'single')}>
+    onClick={e => onPick ? onPick(index) : setActive(index, e.shiftKey ? 'range' : e.metaKey || e.ctrlKey ? 'toggle' : preserveSelection ? 'preserve' : 'single')}>
     <span className="image-frame-picture"><Thumb photo={photo} visible={visible} original={original} /><span>{index + 1}</span>
       {photo.recipe && <span className="image-frame-edited" role="img" aria-label="Edited"><Pencil size={10} strokeWidth={2.25} aria-hidden="true" /></span>}</span>
     <span className="image-frame-name">{photoName(photo)}</span>
@@ -46,6 +49,7 @@ export const ImageFrame = memo(function ImageFrame({ photo, index, active, selec
 export function Images() {
   const context = usePhotoContextMenu();
   const photos = useApp(s => s.photos), active = useApp(s => s.active), selected = useApp(s => s.selected), filter = useApp(s => s.filter);
+  const comparePhoto = useApp(developComparePhoto);
   const search = useApp(s => s.imageSearch);
   const columns = useWorkspace(s => s.imageColumns);
   const shown = useShown();
@@ -104,13 +108,15 @@ export function Images() {
         {Array.from({ length: win.end - win.start }, (_, offset) => {
           const row = win.start + offset;
           return <div className="images-row" key={row} ref={offset === 0 ? first : undefined} style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>
-            {shown.slice(row * columns, (row + 1) * columns).map(index => <ImageFrame contextMenu={context.open} key={photoId(photos[index])} photo={photos[index]} index={index} active={index === active} selected={selected.has(photoId(photos[index]))} />)}
+            {shown.slice(row * columns, (row + 1) * columns).map(index => <ImageFrame contextMenu={context.open} key={photoId(photos[index])} photo={photos[index]} index={index}
+              active={index === active} selected={!comparePhoto && selected.has(photoId(photos[index]))}
+              reference={comparePhoto === photos[index]} onPick={comparePhoto ? pickDevelopCompare : undefined} />)}
           </div>;
         })}
       </div>
       {!shown.length && <p className="hint images-empty">{search.trim() ? 'No filenames match. Try a different name or clear the search.' : 'No photos match.'}</p>}
     </div>
-    <footer>{shown.length} shown · {selected.size} selected</footer>
+    <footer>{comparePhoto ? 'Choose a thumbnail to change the reference' : `${shown.length} shown · ${selected.size} selected`}</footer>
     {context.menu}
   </aside>;
 }

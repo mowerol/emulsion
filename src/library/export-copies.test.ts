@@ -5,7 +5,7 @@ const gpu = vi.hoisted(() => ({ ready: Promise.resolve(4096), upload: vi.fn(() =
   pixels: vi.fn(async (..._args: unknown[]) => new Uint8Array(8)), pixels16: vi.fn(async (..._args: unknown[]) => new Uint16Array(6)), release: vi.fn(), dropBuffers: vi.fn() }));
 vi.mock('./stillclient', () => ({ stillEngine: () => gpu, StillsLost: class extends Error {} }));
 vi.mock('./thumbs', () => ({ ensureCapture: vi.fn() }));
-vi.mock('../backend/api', () => ({
+vi.mock('../backend/api', () => ({ isTauri: () => false,
   loadImage: vi.fn(async () => ({ width: 2, height: 1 })),
   removeInpaint: vi.fn(async () => new Uint8Array(512 * 512 * 4)),
   checkExportDir: vi.fn(async () => {}),
@@ -29,7 +29,7 @@ it('requests the shared denoised source for RAW exports and surfaces failures', 
   const options = { dir: '/exports', subfolder: '', longEdge: null, format: { kind: 'jpeg' as const, quality: 92 }, existing: 'rename' as const };
   const result = await exportPhotos([photo], options, vi.fn(), { canceled: false });
   expect(result.failed).toEqual([]);
-  expect(loadImage).toHaveBeenLastCalledWith('/test.ORF', 4096, true);
+  expect(loadImage).toHaveBeenLastCalledWith('/test.ORF', 4096, 'rawnind-linear-v1');
   vi.mocked(loadImage).mockRejectedValueOnce(new Error('Model missing'));
   const failed = await exportPhotos([photo], options, vi.fn(), { canceled: false });
   expect(failed.written).toEqual([]);
@@ -45,7 +45,7 @@ it('exports an unedited RAW with its camera default, denoised when that turns AI
       seed: 1, white: null, rating: 0, label: null, flag: null, raw: true, pair: null };
     const result = await exportPhotos([photo], { dir: '/exports', subfolder: '', longEdge: null, format: { kind: 'jpeg' as const, quality: 92 }, existing: 'rename' as const }, vi.fn(), { canceled: false });
     expect(result.failed).toEqual([]);
-    expect(loadImage).toHaveBeenLastCalledWith('/test.ORF', 4096, true);
+    expect(loadImage).toHaveBeenLastCalledWith('/test.ORF', 4096, 'rawnind-linear-v1');
     expect((gpu.pixels.mock.calls[0] as unknown[])[1]).toBe(recipe);
   } finally { setRawDefault(() => null); }
 });
@@ -76,7 +76,7 @@ it('waits for Remove before rendering or writing and uses the original resolutio
   vi.mocked(removeInpaint).mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
   const result = exportPhotos([removalPhoto], { dir: '/exports', subfolder: '', longEdge: 1, format: { kind: 'jpeg' as const, quality: 92 }, existing: 'rename' as const }, vi.fn(), { canceled: false });
   await vi.waitFor(() => expect(removeInpaint).toHaveBeenCalledTimes(1));
-  expect(loadImage).toHaveBeenCalledWith('/remove.jpg', 4096, false);
+  expect(loadImage).toHaveBeenCalledWith('/remove.jpg', 4096, null);
   expect(gpu.pixels).not.toHaveBeenCalled();
   expect(writeExport).not.toHaveBeenCalled();
   release(new Uint8Array(512 * 512 * 4));

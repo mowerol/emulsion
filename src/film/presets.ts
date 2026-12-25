@@ -10,13 +10,13 @@ export const PRESET_GROUPS = {
   Curve: ['curve'],
   Colour: ['vibrance', 'saturation', 'color'],
   'Colour Grading': ['grading'],
-  Detail: ['noiseReduction', 'profiledDenoise', 'texture', 'clarity', 'dehaze', 'dehazeDistance', 'captureSharpening', 'sharpen', 'sharpenRadius', 'sharpenMasking', 'sharpenVersion'],
+  Detail: ['noiseReduction', 'profiledDenoise', 'hotPixels', 'texture', 'clarity', 'dehaze', 'dehazeDistance', 'captureSharpening', 'sharpen', 'sharpenRadius', 'sharpenMasking', 'sharpenVersion'],
   Effects: ['halation', 'halationSize', 'halationVersion', 'glow', 'glowSize', 'glowVersion', 'glowFilter', 'filmStructure', 'filmEdges', 'filmSoftness', 'vignette'],
   Grain: ['push', 'grainType', 'grain', 'grainIso', 'grainMidtones', 'grainSoftness'],
   'Film options': ['scanner', 'scannerFromLook'],
 } as const satisfies Record<string, readonly (keyof Recipe)[]>;
 export type PresetGroup = keyof typeof PRESET_GROUPS;
-export const PRESET_EXCLUDED = ['v', 'profile', 'crop', 'lens', 'transform', 'masks', 'retouch', 'retouchScales'] as const;
+export const PRESET_EXCLUDED = ['v', 'profile', 'crop', 'lens', 'rawCa', 'transform', 'masks', 'retouch', 'retouchScales'] as const;
 export const DEFAULT_PRESET_GROUPS = (Object.keys(PRESET_GROUPS) as PresetGroup[]).filter(g => g !== 'Exposure' && g !== 'White balance');
 /** `collection` files a preset under a heading of the person's own; absent, it is under My presets. */
 export interface Preset { version: 1; id: string; name: string; groups: PresetGroup[]; recipe: Recipe; collection?: string }

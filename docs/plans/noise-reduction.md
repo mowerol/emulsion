@@ -2,8 +2,10 @@
 
 Status: agreed 2026-11-04. Phase 1 built and browser/GPU checked 2026-11-05
 (uncommitted; see HANDOFF.md). Real-photo profile-scale checks, full-resolution export memory
-and a full darktable-export comparison remain open. The existing linear **RawNIND** AI pass
-is unchanged by this plan.
+and a full darktable-export comparison remain open. The linear **RawNIND** AI pass is unchanged
+by this plan. **NoiseTamer**, a separate program for Bayer sensors, came later: Emulsion hands it the
+sensor mosaic before demosaicing (see [ARCHITECTURE.md](../ARCHITECTURE.md)). Hot pixel repair
+(phase 2) is built as one switch, `Remove hot pixels`, at darktable's defaults.
 
 ### Final phase-1 controls and defaults (2026-11-05)
 

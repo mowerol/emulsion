@@ -105,6 +105,8 @@ export interface State {
   selected: Set<string>;
   anchor: number;
   compare: boolean;
+  /** The second frame in Develop's side-by-side view, including virtual copy identity. */
+  developCompareId: string | null;
   clipboard: CopiedSettings | null;
   copySettingsSource: { name: string; recipe: Recipe } | null;
   loading: boolean;
@@ -263,6 +265,7 @@ export const useApp = create<State>(() => ({
   selected: new Set(),
   anchor: -1,
   compare: false,
+  developCompareId: null,
   clipboard: null,
   copySettingsSource: null,
   loading: false,
@@ -913,10 +916,51 @@ export const setView = (view: View) => {
   if (view !== 'library' && !shown().length) return;
   if (view !== 'library' && !shown().includes(get().active)) setActive(shown()[0]);
   if (view !== 'develop') finishCrop(true);
-  set({ view, loupeFullscreen: false });
+  if (view !== get().view) set({ view, loupeFullscreen: false, developCompareId: null });
+  else set({ loupeFullscreen: false });
 };
 
 export const isLibraryLoupe = (s: State = get()) => s.view === 'library' && s.libraryView === 'loupe' && !s.choosingImport;
+
+let comparisonIndex = -1;
+export function developComparePhoto(s: State = get()): Photo | null {
+  if (s.view !== 'develop' || s.lookEdit || s.cropEdit || !s.developCompareId || !s.photos[s.active]) return null;
+  const previous = s.photos[comparisonIndex];
+  if (!previous || photoId(previous) !== s.developCompareId) comparisonIndex = s.photos.findIndex(p => photoId(p) === s.developCompareId);
+  return comparisonIndex === s.active ? null : s.photos[comparisonIndex] ?? null;
+}
+
+export function canCompareDevelop(s: State = get()) {
+  if (s.view !== 'develop' || s.lookEdit || s.cropEdit || !s.photos[s.active]) return false;
+  if (developComparePhoto(s)) return true;
+  const list = shown(s);
+  return list.length > 1 || (list.length === 1 && list[0] !== s.active);
+}
+
+export function toggleDevelopCompare() {
+  const s = get();
+  if (!canCompareDevelop(s)) return;
+  if (developComparePhoto(s)) { set({ developCompareId: null }); return; }
+  const list = shown(s);
+  const at = list.indexOf(s.active);
+  const selected = s.selected.size === 2 && s.selected.has(photoId(s.photos[s.active]))
+    ? list.find(i => i !== s.active && s.selected.has(photoId(s.photos[i]))) : undefined;
+  const partner = selected ?? list[at + 1] ?? list[at - 1];
+  set({ developCompareId: photoId(s.photos[partner]) });
+}
+
+/** In Compare, the rail changes the reference frame without disturbing the edit or selection. */
+export function pickDevelopCompare(index: number) {
+  const s = get();
+  if (!developComparePhoto(s) || index === s.active || !shown(s).includes(index)) return;
+  set({ developCompareId: photoId(s.photos[index]) });
+}
+
+export function swapDevelopCompare() {
+  const s = get();
+  const partner = developComparePhoto(s);
+  if (partner) setActive(s.photos.indexOf(partner), 'preserve');
+}
 
 export function setLibraryView(libraryView: LibraryView) {
   if (get().lookEdit || get().choosingImport || get().opening) return;
@@ -924,7 +968,7 @@ export function setLibraryView(libraryView: LibraryView) {
   if (libraryView === 'loupe' && !list.length) return;
   if (libraryView === 'loupe' && !list.includes(get().active)) setActive(list[0], 'preserve');
   finishCrop(true);
-  set({ view: 'library', libraryView, loupeFullscreen: false });
+  set({ view: 'library', libraryView, loupeFullscreen: false, developCompareId: null });
 }
 
 export function setLoupeFullscreen(fullscreen: boolean) {
@@ -937,25 +981,29 @@ export function setLoupeFullscreen(fullscreen: boolean) {
 export function setActive(index: number, mode: 'single' | 'toggle' | 'range' | 'keep' | 'preserve' = 'single') {
   if (get().lookEdit && index !== get().active) return showToast('Save or cancel the look draft first');
   if (index !== get().active) finishCrop(true);
-  const { photos, anchor, selected } = get();
+  const { photos, active, anchor, selected, developCompareId } = get();
   if (index < 0 || index >= photos.length) return;
   set({ filterExcludedActive: null });
   const path = photoId(photos[index]);
+  // If navigation lands on the reference, trade places so both panes keep showing distinct frames.
+  const prior = photos[active];
+  const comparison = index !== active && path === developCompareId
+    ? { developCompareId: prior ? photoId(prior) : null } : {};
   if (mode === 'preserve') {
     // Culling moves focus independently of the Library's batch selection.
-    set({ active: index, anchor: index });
+    set({ active: index, anchor: index, ...comparison });
   } else if (mode === 'keep') {
-    set({ active: index, anchor: index, selected: selected.has(path) ? selected : new Set([path]) });
+    set({ active: index, anchor: index, selected: selected.has(path) ? selected : new Set([path]), ...comparison });
   } else if (mode === 'toggle') {
     const next = new Set(selected);
     if (next.has(path) && next.size > 1) next.delete(path);
     else next.add(path);
-    set({ active: index, anchor: index, selected: next });
+    set({ active: index, anchor: index, selected: next, ...comparison });
   } else if (mode === 'range' && anchor >= 0) {
     // Only the photos the filter shows; hidden ones in between stay unselected.
-    set({ active: index, selected: new Set(rangeWithin(shown(), anchor, index).map((i) => photoId(photos[i]))) });
+    set({ active: index, selected: new Set(rangeWithin(shown(), anchor, index).map((i) => photoId(photos[i]))), ...comparison });
   } else {
-    set({ active: index, anchor: index, selected: new Set([path]) });
+    set({ active: index, anchor: index, selected: new Set([path]), ...comparison });
   }
 }
 
@@ -1067,6 +1115,7 @@ export function addToTargetCollection() {
 /** Photos an edit should apply to: the selection when several are selected, otherwise the active photo. */
 export function targets(s: State = get()): Photo[] {
   if (isLibraryLoupe(s)) { const a = shown(s).includes(s.active) ? activePhoto(s) : null; return a ? [a] : []; }
+  if (developComparePhoto(s)) return [s.photos[s.active]];
   if (s.selected.size > 1) return s.photos.filter((p) => s.selected.has(photoId(p)));
   const a = activePhoto(s);
   return a ? [a] : [];

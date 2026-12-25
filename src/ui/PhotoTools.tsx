@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { memo, useEffect, useRef, useState, type ComponentType } from 'react';
-import { Bandage, Camera, ChevronDown, Columns2, Crop, Eraser, Eye, Hand, Minus, MousePointer2, Pipette, Plus, Slash, SquareDashedMousePointer, type LucideIcon } from 'lucide-react';
-import { setCompare, useApp } from '../library/store';
+import { Bandage, Camera, ChevronDown, Columns2, Crop, Eraser, Eye, GalleryHorizontal, Hand, Minus, MousePointer2, Pipette, Plus, Slash, SquareDashedMousePointer, type LucideIcon } from 'lucide-react';
+import { canCompareDevelop, developComparePhoto, setCompare, toggleDevelopCompare, useApp } from '../library/store';
 import { CropBar } from './CropBar';
 import { activePhoto } from '../library/store';
 import { MOD } from './common';
@@ -40,6 +40,8 @@ export const PhotoTools = memo(function PhotoTools({ scale, zoomLabel, onZoom, o
   jpegOn?: boolean; jpegBlocked?: string | null; onJpeg?: () => void;
 }) {
   const hasPhoto = useApp(s => !!activePhoto(s));
+  const canComparePhotos = useApp(canCompareDevelop);
+  const comparingPhotos = useApp(s => !!developComparePhoto(s));
   const cropping = useApp(s => !!s.cropEdit);
   const picking = useApp(s => s.picking);
   const canCrop = useApp(s => !!s.developSize && s.developSize.path === activePhoto(s)?.path);
@@ -71,7 +73,7 @@ export const PhotoTools = memo(function PhotoTools({ scale, zoomLabel, onZoom, o
     {/* Comparing isn't useful mid-crop, so it's disabled there (kept in place, so the bar doesn't
         change shape). With neither toggle lit, the photo shows the edit. A long press on Original
         peeks like holding \; a click stays. */}
-    <div className="tool-pill tool-compare" role="group" aria-label="Before and after">
+    <div className="tool-pill tool-compare" role="group" aria-label="Comparison">
       <button type="button" className="tool-icon" disabled={!ready || cropping} aria-label="Original" data-tip={'Original: click to keep, hold to peek (\\)'} aria-pressed={before === 'full'}
         onPointerDown={e => { if (e.button === 0) { pressedAt.current = performance.now(); setCompare(true); } }}
         onPointerUp={() => setCompare(false)} onPointerCancel={() => { pressedAt.current = null; setCompare(false); }} onPointerLeave={() => { pressedAt.current = null; setCompare(false); }}
@@ -84,6 +86,10 @@ export const PhotoTools = memo(function PhotoTools({ scale, zoomLabel, onZoom, o
       </button>
       <button type="button" className="tool-icon" disabled={!ready || cropping} aria-label="Split" data-tip="Split before and after (Y)" aria-pressed={before === 'split'} onClick={() => toggle('split')}>
         <Columns2 size={18} strokeWidth={1.75} aria-hidden="true" />
+      </button>
+      <button type="button" className="tool-icon" disabled={!canComparePhotos} aria-label="Compare photos" data-tip="Compare photos (⇧C)"
+        aria-pressed={comparingPhotos} onClick={toggleDevelopCompare}>
+        <GalleryHorizontal size={18} strokeWidth={1.75} aria-hidden="true" />
       </button>
       {onJpeg && <button type="button" className="tool-icon" disabled={!ready || cropping || !!jpegBlocked && !jpegOn} aria-label="Camera JPEG"
         data-tip={jpegBlocked ?? 'Compare with the camera JPEG (K)'} aria-pressed={!!jpegOn} onClick={onJpeg}>

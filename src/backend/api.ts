@@ -1,4 +1,5 @@
 import { noiseJob } from '../library/noise';
+import { decodeParts } from '../film/noisereduction';
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Typed calls into the Rust core (src-tauri/src/commands.rs).
 
@@ -141,10 +142,12 @@ export function parsePayload(buf: ArrayBuffer): HalfImage {
 export const pixelBuffers = (img: HalfImage): ArrayBuffer[] =>
   [...new Set([img.data.buffer, img.denoised?.buffer].filter((b): b is ArrayBuffer => b instanceof ArrayBuffer))];
 
-export async function loadImage(path: string, maxEdge?: number, noiseReduction = false): Promise<HalfImage> {
+/** Decode `path`; `decode` is what film/noisereduction.ts `decodeOf` gives (the AI model, hot pixel repair and colour fringes). */
+export async function loadImage(path: string, maxEdge?: number, decode: string | null = null): Promise<HalfImage> {
+  const { model: noiseReduction, hotPixels, rawCa } = decodeParts(decode);
   if (noiseReduction) noiseJob(path, { pending: true, done: 0, total: 0, error: undefined });
   try {
-    const buf = await invoke<ArrayBuffer>('load_image', { path, maxEdge: maxEdge ?? null, noiseReduction });
+    const buf = await invoke<ArrayBuffer>('load_image', { path, maxEdge: maxEdge ?? null, noiseReduction, hotPixels, rawCa });
     const image = parsePayload(buf);
     if (noiseReduction) noiseJob(path, { pending: false, done: 1, total: 1 });
     return image;
@@ -313,8 +316,8 @@ export async function segmentSky(rgba: Uint8Array, width: number, height: number
 }
 
 /** AI Noise Reduction's RawNIND model (src-tauri/src/noise_cache.rs); download needs explicit UI consent. */
-export const noiseModelStatus = () => invoke<AiMaskStatus>('noise_model_status');
-export const noiseModelInstall = () => invoke<void>('noise_model_install');
+export const noiseModelStatus = (model: string) => invoke<AiMaskStatus>('noise_model_status', { model });
+export const noiseModelInstall = (model: string) => invoke<void>('noise_model_install', { model });
 
 /** Local Remove model (src-tauri/src/inpaint_commands.rs); download needs explicit UI consent. */
 export interface RemoveStatus { supported: boolean; installed: boolean; download: number; model: string }

@@ -6,6 +6,7 @@ vi.mock('../backend/api', () => ({
   scanFolder: vi.fn(),
   whitePoints: vi.fn(() => Promise.resolve([])),
   thumbnail: vi.fn(),
+  loadImage: vi.fn(),
   isTauri: () => false,
   logToTerminal: () => {},
 }));
@@ -15,7 +16,7 @@ const { editRecipes, undo, useApp } = await import('./store');
 const { savePreset } = await import('./presets');
 const { defaultRecipe, uneditedRecipe, withSlider } = await import('../film/recipe');
 const { NOISE_DEFAULTS } = await import('../film/noisereduction');
-const { defaultPresetFor, deletePresetAndDefaults, normalizeCameraDefaults, removeCameraDefault, setCameraDefault, setDefaultForAll, uneditedThumbRecipe, useCameraDefaults, usesOfDefault } = await import('./cameradefaults');
+const { defaultNoiseRefused, defaultPresetFor, deletePresetAndDefaults, normalizeCameraDefaults, removeCameraDefault, setCameraDefault, setDefaultForAll, uneditedThumbRecipe, useCameraDefaults, usesOfDefault } = await import('./cameradefaults');
 type Preset = import('../film/presets').Preset;
 
 const id = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
@@ -98,6 +99,26 @@ it('develops thumbnails with the preset but without AI Noise Reduction', () => {
   expect(uneditedThumbRecipe(om3)).toBe(uneditedThumbRecipe(om3));
 });
 
+it('leaves out a model a photo’s sensor can’t use, for that photo only', async () => {
+  await savePreset({ ...clean, recipe: { ...clean.recipe, hotPixels: true, noiseReduction: { ...NOISE_DEFAULTS, enabled: true, model: 'noisetamer-v1' } } });
+  setDefaultForAll(clean.id);
+  const why = 'NoiseTamer denoises Bayer RAWs only. Choose RawNIND.';
+  // Only that refusal, and only for unedited photos: a missing model or an edit's own choice still says so.
+  expect(defaultNoiseRefused(fuji, 'Model missing')).toBe(false);
+  expect(defaultNoiseRefused({ ...fuji, recipe: uneditedRecipe(fuji) }, why)).toBe(false);
+  const version = useCameraDefaults.getState().version;
+  expect(defaultNoiseRefused(fuji, Error(why))).toBe(true);
+  expect(useCameraDefaults.getState().version).toBeGreaterThan(version);
+  expect(uneditedRecipe(fuji)).toMatchObject({ noiseReduction: null, hotPixels: true });
+  expect(uneditedRecipe(fuji)).toBe(uneditedRecipe(fuji));
+  expect(uneditedRecipe(om3).noiseReduction?.model).toBe('noisetamer-v1');
+  // Refused once: a second failure is a real one, and RawNIND works on every sensor.
+  expect(defaultNoiseRefused(fuji, why)).toBe(false);
+  await savePreset(clean);
+  expect(uneditedRecipe(fuji).noiseReduction?.enabled).toBe(true);
+  expect(uneditedThumbRecipe(om3)?.hotPixels).toBeUndefined();
+});
+
 it('drops the defaults that chose a deleted preset, and ignores a missing one', async () => {
   setDefaultForAll(punchy.id);
   setCameraDefault(OM3, punchy.id);
@@ -114,4 +135,19 @@ it('reads saved settings, dropping what it can’t use', () => {
   expect(normalizeCameraDefaults(undefined)).toEqual({ all: null, cameras: [] });
   expect(normalizeCameraDefaults({ all: 3, cameras: [{ key: 'z 6', name: 'Nikon Z 6', preset: 'p' }, null, { key: 'x' }, { ...OM3, preset: 7 }, { key: 'z 6', name: 'Nikon Z 6', preset: 'q' }] }))
     .toEqual({ all: null, cameras: [{ key: 'z 6', name: 'Nikon Z 6', preset: 'q' }, { ...OM3, preset: null }] });
+});
+
+it('exports an unedited photo without the model its sensor refuses, and still fails for other reasons', async () => {
+  const { loadImage: mocked } = await import('../backend/api');
+  const loadImage = vi.mocked(mocked).mockImplementation(async (_path, _edge, decode) => {
+    if (decode) throw Error('NoiseTamer denoises Bayer RAWs only. Choose RawNIND.');
+    return { width: 2, height: 1, fullWidth: 2, fullHeight: 1 } as Awaited<ReturnType<typeof mocked>>;
+  });
+  const { decodeFor } = await import('./export');
+  await savePreset({ ...clean, recipe: { ...clean.recipe, noiseReduction: { ...NOISE_DEFAULTS, enabled: true, model: 'noisetamer-v1' } } });
+  setDefaultForAll(clean.id);
+  await decodeFor({ ...fuji, path: 'export.raf' }, null, 4096);
+  expect(loadImage.mock.calls.map(c => c[2])).toEqual(['noisetamer-v1', null]);
+  loadImage.mockRejectedValueOnce(Error('Model missing'));
+  await expect(decodeFor(om3, null, 4096)).rejects.toThrow('Model missing');
 });

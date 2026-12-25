@@ -38,11 +38,12 @@ struct EmuRawInfo {
     lens: [c_char; 128],
     fixed_lens: c_int,
     date: [c_char; 11],
+    filters: std::ffi::c_uint,
 }
 
 impl EmuRawInfo {
     fn empty() -> Self {
-        EmuRawInfo { width: 0, height: 0, cam_xyz: [[0.0; 3]; 3], cam_mul: [0.0; 3], full_width: 0, full_height: 0, make: [0; 64], model: [0; 64], iso: 0.0, shutter: 0.0, aperture: 0.0, focal_length: 0.0, focal_length35: 0.0, dng: 0, left_margin: 0, top_margin: 0, flip: 0, wb_daylight: [0.0; 3], wbct: [[0.0; 4]; 64], wbct_count: 0, fuji_dr: [-1; 3], lens: [0; 128], fixed_lens: 0, date: [0; 11] }
+        EmuRawInfo { width: 0, height: 0, cam_xyz: [[0.0; 3]; 3], cam_mul: [0.0; 3], full_width: 0, full_height: 0, make: [0; 64], model: [0; 64], iso: 0.0, shutter: 0.0, aperture: 0.0, focal_length: 0.0, focal_length35: 0.0, dng: 0, left_margin: 0, top_margin: 0, flip: 0, wb_daylight: [0.0; 3], wbct: [[0.0; 4]; 64], wbct_count: 0, fuji_dr: [-1; 3], lens: [0; 128], fixed_lens: 0, date: [0; 11], filters: 0 }
     }
 }
 
@@ -60,6 +61,8 @@ unsafe extern "C" {
     fn emu_raw_decode(
         path: *const c_char,
         half: c_int,
+        hot: c_int,
+        ca: *mut CaCorrection,
         info: *mut EmuRawInfo,
         out: *mut *mut c_void,
         pixels: *mut *const u16,
@@ -67,12 +70,77 @@ unsafe extern "C" {
         errlen: usize,
     ) -> c_int;
     fn emu_raw_info(path: *const c_char, info: *mut EmuRawInfo, err: *mut c_char, errlen: usize) -> c_int;
+    fn emu_raw_decode_cfa(
+        path: *const c_char,
+        patch: *const f32,
+        pw: c_int,
+        ph: c_int,
+        ca: *mut CaCorrection,
+        info: *mut EmuRawInfo,
+        out: *mut *mut c_void,
+        pixels: *mut *const u16,
+        err: *mut c_char,
+        errlen: usize,
+    ) -> c_int;
     fn emu_raw_thumb(path: *const c_char, thumb: *mut EmuRawThumb, out: *mut *mut c_void, err: *mut c_char, errlen: usize) -> c_int;
     fn emu_raw_free(img: *mut c_void);
 }
 
 unsafe extern "C" {
     fn emu_omp_root();
+}
+
+/// The measured shifts of red and blue against green (native/cacorrect.h's `EmuCaFit`).
+#[repr(C)]
+#[derive(Clone, Debug)]
+pub struct CaFit {
+    passes: c_int,
+    shift: [[[[f64; 16]; 2]; 2]; 2],
+    /// Red, blue: whether the correction is applied.
+    used: [c_int; 2],
+}
+
+impl CaFit {
+    const NONE: Self = Self { passes: 0, shift: [[[[0.0; 16]; 2]; 2]; 2], used: [0; 2] };
+}
+
+/// raw_shim.cpp's `EmuCa`.
+#[repr(C)]
+#[derive(Clone, Debug)]
+struct CaCorrection {
+    measure: c_int,
+    done: c_int,
+    fit: CaFit,
+}
+
+/// Lateral chromatic aberration corrected on a Bayer mosaic before demosaicing (native/cacorrect.cpp).
+#[derive(Clone, Copy, Debug, Default)]
+pub enum RawCa<'a> {
+    #[default]
+    Off,
+    /// Measure the shifts in this mosaic and correct them.
+    Measure,
+    /// Apply shifts measured in another version of the same photo.
+    Given(&'a CaFit),
+}
+
+impl RawCa<'_> {
+    fn request(self) -> Option<CaCorrection> {
+        match self {
+            RawCa::Off => None,
+            RawCa::Measure => Some(CaCorrection { measure: 1, done: 0, fit: CaFit::NONE }),
+            RawCa::Given(fit) => Some(CaCorrection { measure: 0, done: 0, fit: fit.clone() }),
+        }
+    }
+}
+
+/// What is repaired on a RAW's sensor data before it is demosaiced.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Repairs {
+    /// Hot pixels (hotpixels.rs).
+    pub hot_pixels: bool,
+    /// Lateral chromatic aberration (Bayer only).
+    pub ca: bool,
 }
 
 /// Park one thread for the life of the app as an OpenMP root, before any LibRaw call. With
@@ -307,6 +375,15 @@ pub fn noise_profile(path: &Path) -> Option<crate::noiseprofiles::NoiseProfile> 
     (rc == 0).then(|| crate::noiseprofiles::for_camera(&error_text(&info.make), &error_text(&info.model), info.iso))
 }
 
+/// The file's CFA layout, read without decoding. `None` when LibRaw can't open it.
+pub fn sensor(path: &Path) -> Option<Sensor> {
+    let path = c_path(path).ok()?;
+    let mut info = EmuRawInfo::empty();
+    let mut err = [0 as c_char; 256];
+    openmp_root();
+    (unsafe { emu_raw_info(path.as_ptr(), &mut info, err.as_mut_ptr(), err.len()) } == 0).then(|| sensor_of(info.filters))
+}
+
 /// Where a RAW's standard colour matrix comes from; `None` shows the Develop panel's colour warning.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -327,6 +404,26 @@ pub fn colour_source_of(path: &Path) -> Option<ColourSource> {
     openmp_root();
     let rc = unsafe { emu_raw_info(path.as_ptr(), &mut info, err.as_mut_ptr(), err.len()) };
     (rc == 0).then(|| colour_of(&info).1)
+}
+
+/// The sensor's colour-filter layout, as LibRaw reports it. The Bayer denoiser needs a
+/// Bayer sensor; X-Trans files use the linear RawNIND model instead.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Sensor {
+    Bayer,
+    Xtrans,
+    Other,
+}
+
+fn sensor_of(filters: u32) -> Sensor {
+    if filters == 9 {
+        Sensor::Xtrans
+    } else if filters > 1000 {
+        Sensor::Bayer
+    } else {
+        Sensor::Other
+    }
 }
 
 /// Profile metadata is independent of lens-profile availability.
@@ -353,6 +450,13 @@ pub struct CameraMetadata {
     /// them: a Fuji recipe's fixed white balance uses them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preset_whites: Option<PresetWhites>,
+    /// The sensor's CFA layout, absent from cached payloads written before it was sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sensor: Option<Sensor>,
+    /// Whether the mosaic's chromatic aberration was corrected, when that was asked for. The lens profile's
+    /// own must then be left out. False where it couldn't be: not a Bayer sensor, or too little detail.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raw_ca: Option<bool>,
 }
 
 /// White points of a camera's white balance presets.
@@ -399,6 +503,8 @@ pub struct Decoded {
     pub white: Option<[f32; 2]>,
     /// Size of a full-resolution decode, oriented.
     pub full_size: (u32, u32),
+    /// The chromatic aberration measured and corrected, for another version of this photo.
+    pub ca: Option<CaFit>,
     pub frame: Option<[f32; 4]>,
     pub camera_to_working: Mat3,
     pub camera: CameraMetadata,
@@ -494,21 +600,32 @@ pub fn working_to_camera(path: &Path) -> Result<Mat3, String> {
 /// Decode `path`. With `half`, LibRaw skips the demosaic and returns half
 /// size, which is several times faster and plenty for a preview.
 pub fn decode(path: &Path, half: bool) -> Result<Decoded, String> {
-    decode_balanced(path, half, None)
+    decode_with(path, half, None, false, RawCa::Off)
+}
+
+/// `decode`, with hot pixels repaired on the sensor data first when `hot_pixels` (hotpixels.rs), then
+/// chromatic aberration as `ca` says.
+pub fn decode_repaired(path: &Path, half: bool, hot_pixels: bool, ca: RawCa) -> Result<Decoded, String> {
+    decode_with(path, half, None, hot_pixels, ca)
 }
 
 /// `decode`, with the as-shot white balance moved by `gains` on camera R, G, B first (the
 /// white point and neutral follow), such as a Fujifilm RAW's way to the camera's own Auto
 /// (`raf::auto_gains`).
 pub fn decode_balanced(path: &Path, half: bool, gains: Option<[f32; 3]>) -> Result<Decoded, String> {
+    decode_with(path, half, gains, false, RawCa::Off)
+}
+
+fn decode_with(path: &Path, half: bool, gains: Option<[f32; 3]>, hot_pixels: bool, ca: RawCa) -> Result<Decoded, String> {
     let cpath = c_path(path)?;
+    let mut ca = ca.request();
     let mut info = EmuRawInfo::empty();
     let mut img: *mut c_void = std::ptr::null_mut();
     let mut pixels: *const u16 = std::ptr::null();
     let mut err = [0 as c_char; 256];
     openmp_root();
     let rc = unsafe {
-        emu_raw_decode(cpath.as_ptr(), half as c_int, &mut info, &mut img, &mut pixels, err.as_mut_ptr(), err.len())
+        emu_raw_decode(cpath.as_ptr(), half as c_int, hot_pixels as c_int, ca_ptr(&mut ca), &mut info, &mut img, &mut pixels, err.as_mut_ptr(), err.len())
     };
     if rc != 0 {
         if uses_jpeg_xl(path) {
@@ -520,10 +637,46 @@ pub fn decode_balanced(path: &Path, half: bool, gains: Option<[f32; 3]>) -> Resu
         }
         return Err(format!("Could not decode RAW {}: {}", file_name(path), error_text(&err)));
     }
+    let decoded = finish_decode(path, info, pixels, gains.unwrap_or([1.0; 3]), ca);
+    unsafe { emu_raw_free(img) };
+    decoded
+}
+
+/// `decode` from a CFA patched by a denoiser (see [`decode_cfa`]). The patch is the visible
+/// sensor area in sensor orientation, as `capture::raw_mosaic` reads it: LibRaw then white
+/// balances, demosaics and orients it exactly as it would have the unpatched sensor data. It is
+/// in raw counts, whose fractions are kept as finely as LibRaw's 16-bit input allows.
+pub fn decode_cfa(path: &Path, patch: &[f32], w: usize, h: usize, ca: RawCa) -> Result<Decoded, String> {
+    if patch.len() != w * h {
+        return Err("The denoised RAW has the wrong size.".into());
+    }
+    let mut ca = ca.request();
+    let cpath = c_path(path)?;
+    let mut info = EmuRawInfo::empty();
+    let mut img: *mut c_void = std::ptr::null_mut();
+    let mut pixels: *const u16 = std::ptr::null();
+    let mut err = [0 as c_char; 256];
+    openmp_root();
+    let rc = unsafe {
+        emu_raw_decode_cfa(cpath.as_ptr(), patch.as_ptr(), w as c_int, h as c_int, ca_ptr(&mut ca), &mut info, &mut img, &mut pixels, err.as_mut_ptr(), err.len())
+    };
+    if rc != 0 {
+        return Err(format!("Could not decode the denoised RAW {}: {}", file_name(path), error_text(&err)));
+    }
+    let decoded = finish_decode(path, info, pixels, [1.0; 3], ca);
+    unsafe { emu_raw_free(img) };
+    decoded
+}
+
+fn ca_ptr(ca: &mut Option<CaCorrection>) -> *mut CaCorrection {
+    ca.as_mut().map_or(std::ptr::null_mut(), |c| c)
+}
+
+/// Turn LibRaw's 16-bit white-balanced camera RGB into the engine's scene-linear Rec.2020.
+fn finish_decode(path: &Path, mut info: EmuRawInfo, pixels: *const u16, g: [f32; 3], ca: Option<CaCorrection>) -> Result<Decoded, String> {
     let auto_white = crate::raf::auto_gains(path).and_then(|a| auto_white_for(&info, a));
     let preset_whites = preset_whites_for(&info);
-    let g = gains.unwrap_or([1.0; 3]);
-    if gains.is_some() {
+    if g != [1.0; 3] {
         info.cam_mul = [info.cam_mul[0] * g[0], info.cam_mul[1] * g[1], info.cam_mul[2] * g[2]];
     }
     let (w, h) = (info.width as u32, info.height as u32);
@@ -551,8 +704,6 @@ pub fn decode_balanced(path: &Path, half: bool, gains: Option<[f32; 3]>) -> Resu
             *v = m[i][0] * c[0] + m[i][1] * c[1] + m[i][2] * c[2];
         }
     });
-    unsafe { emu_raw_free(img) };
-
     let buf = ImageBuffer::<Rgb<f32>, _>::from_raw(w, h, out).ok_or("RAW image has the wrong size")?;
     let full_size = if info.full_width > 0 && info.full_height > 0 { (info.full_width as u32, info.full_height as u32) } else { (w, h) };
     let neutral = if info.cam_mul.iter().all(|v| v.is_finite() && *v > 0.0) {
@@ -563,8 +714,8 @@ pub fn decode_balanced(path: &Path, half: bool, gains: Option<[f32; 3]>) -> Resu
     } else { None };
     let noise = Some(crate::noiseprofiles::for_camera(&make, &model, info.iso));
     let colour = Some(source);
-    let camera = CameraMetadata { make, model, camera_to_working: m, neutral, baseline_gain, noise, colour, auto_white, preset_whites };
-    Ok(Decoded { image: DynamicImage::ImageRgb32F(buf), white: white_for(&info), full_size, frame: frame_for(path, &info), camera_to_working: m, camera })
+    let camera = CameraMetadata { make, model, camera_to_working: m, neutral, baseline_gain, noise, colour, auto_white, preset_whites, sensor: Some(sensor_of(info.filters)), raw_ca: ca.as_ref().map(|c| c.done != 0) };
+    Ok(Decoded { image: DynamicImage::ImageRgb32F(buf), white: white_for(&info), full_size, frame: frame_for(path, &info), camera_to_working: m, camera, ca: ca.filter(|c| c.done != 0).map(|c| c.fit) })
 }
 
 fn file_name(path: &Path) -> String {
@@ -712,6 +863,20 @@ mod tests {
         unsafe { emu_rcd_demosaic(out.as_mut_ptr(), grey.as_ptr(), w as c_int, h as c_int, filters, 1.0) };
         for px in out.chunks(4) {
             for v in &px[..3] { assert!((v - 0.25).abs() < 1e-6, "{px:?}"); }
+        }
+    }
+
+    #[test]
+    #[ignore = "diagnostic: EMULSION_SENSOR_FILES=path1,path2,... prints sensor() and decoded camera.sensor"]
+    fn sensor_diagnostic() {
+        let files = std::env::var("EMULSION_SENSOR_FILES").expect("set EMULSION_SENSOR_FILES");
+        for f in files.split(',') {
+            let p = Path::new(f);
+            if !p.exists() { println!("{f}: MISSING"); continue; }
+            let via_info = sensor(p);
+            let half = decode(p, true).map(|d| d.camera.sensor);
+            let full = decode(p, false).map(|d| d.camera.sensor);
+            println!("{f}: sensor(info)={via_info:?} decode_half={half:?} decode_full={full:?}");
         }
     }
 
@@ -907,6 +1072,77 @@ mod tests {
         }
     }
 
+    unsafe extern "C" {
+        fn emu_ca_correct(cfa: *mut f32, w: c_int, h: c_int, pattern: *const [u8; 6], mul: *const f32, avoid_shift: c_int, fit: *mut CaFit, given: c_int) -> c_int;
+    }
+
+    /// A Bayer mosaic (GBRG) of a textured scene whose red is `1 + shift` times larger than green and
+    /// whose blue is as much smaller, measured from the centre, with the scene's true red and blue.
+    fn fringed(w: usize, h: usize, shift: f32) -> (Vec<f32>, Vec<f32>) {
+        let scene = |x: f32, y: f32| 0.35 + 0.12 * (x * 0.31 + (y * 0.05).sin() * 3.0).sin() + 0.12 * (y * 0.27 + (x * 0.04).sin() * 4.0).sin();
+        let (cx, cy) = (w as f32 / 2.0, h as f32 / 2.0);
+        let (mut got, mut want) = (vec![0.0; w * h], vec![0.0; w * h]);
+        for y in 0..h {
+            for x in 0..w {
+                let (k, gain) = match GBRG[y % 2][x % 2] { 0 => (1.0 - shift, 0.5), 2 => (1.0 + shift, 0.7), _ => (1.0, 1.0) };
+                let (dx, dy) = (x as f32 - cx, y as f32 - cy);
+                got[y * w + x] = gain * scene(cx + dx * k, cy + dy * k);
+                want[y * w + x] = gain * scene(x as f32, y as f32);
+            }
+        }
+        (got, want)
+    }
+    const GBRG: [[u8; 6]; 6] = [[1, 2, 1, 2, 1, 2], [0, 1, 0, 1, 0, 1], [1, 2, 1, 2, 1, 2], [0, 1, 0, 1, 0, 1], [1, 2, 1, 2, 1, 2], [0, 1, 0, 1, 0, 1]];
+
+    fn correct_ca(cfa: &mut [f32], w: usize, h: usize, fit: &mut CaFit, given: bool) -> bool {
+        openmp_root();
+        unsafe { emu_ca_correct(cfa.as_mut_ptr(), w as c_int, h as c_int, GBRG.as_ptr(), [2.0f32, 1.0, 1.0 / 0.7].as_ptr(), 1, fit, given as c_int) != 0 }
+    }
+
+    #[test]
+    fn colour_fringes_are_measured_and_removed_on_the_mosaic() {
+        let (w, h) = (2048, 1536);
+        let (fringed, want) = fringed(w, h, 0.0009); // about 1.1 px in the corners
+        let error = |got: &[f32]| {
+            let e: f32 = (0..w * h).filter(|i| GBRG[i / w % 2][i % w % 2] != 1).map(|i| (got[i] - want[i]).powi(2)).sum();
+            (e / (w * h / 2) as f32).sqrt()
+        };
+        let mut fit = CaFit::NONE;
+        let mut got = fringed.clone();
+        assert!(correct_ca(&mut got, w, h, &mut fit, false));
+        assert_eq!((fit.passes, fit.used), (2, [1, 1]));
+        eprintln!("rms error {:.5} before, {:.5} after", error(&fringed), error(&got));
+        assert!(error(&got) < 0.5 * error(&fringed));
+        // Green is never touched, beyond the rounding of the white balance and back.
+        assert!((0..w * h).filter(|i| GBRG[i / w % 2][i % w % 2] == 1).all(|i| (got[i] - fringed[i]).abs() < 1e-6));
+        // The kept shifts, applied to the same mosaic, give the same pixels.
+        let mut again = fringed.clone();
+        assert!(correct_ca(&mut again, w, h, &mut fit, true));
+        assert_eq!(again, got);
+    }
+
+    /// Detail to measure but no fringes: nothing would get nearer, so not a pixel moves.
+    #[test]
+    fn a_mosaic_without_fringes_is_left_alone() {
+        let (w, h) = (2048, 1536);
+        let (sharp, _) = fringed(w, h, 0.0);
+        let mut got = sharp.clone();
+        let mut fit = CaFit::NONE;
+        assert!(!correct_ca(&mut got, w, h, &mut fit, false));
+        assert_eq!(fit.used, [0, 0]);
+        assert!(got.iter().zip(&sharp).all(|(a, b)| (a - b).abs() < 1e-6));
+    }
+
+    #[test]
+    fn a_featureless_mosaic_is_left_alone() {
+        let flat = vec![0.3f32; 1024 * 768];
+        let mut got = flat.clone();
+        let mut fit = CaFit::NONE;
+        assert!(!correct_ca(&mut got, 1024, 768, &mut fit, false));
+        assert_eq!(fit.passes, 0);
+        assert!(got.iter().zip(&flat).all(|(a, b)| (a - b).abs() < 1e-6));
+    }
+
     /// A half-size decode reports the photo's full size, the same as a full decode.
     /// The preview is half size, so this is what 100% zoom is measured in. Run with
     /// `EMULSION_RAW_SAMPLES="a.ORF:b.RAF" cargo test half_size_reports -- --ignored --nocapture`.
@@ -1023,6 +1259,112 @@ mod tests {
         let w = as_shot_white(path).unwrap().expect("no as-shot white");
         eprintln!("as-shot white {w:?}");
         assert!((0.28..0.48).contains(&w[0]) && (0.29..0.42).contains(&w[1]), "implausible as-shot white {w:?}");
+    }
+
+    /// A 64x48 uncompressed 12-bit RGGB DNG: black 256 (the second green's 257), white 4095.
+    fn bayer_dng(data: &[u16]) -> Vec<u8> {
+        let short = |v: &[u16]| v.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>();
+        let long = |v: u32| v.to_le_bytes().to_vec();
+        let ratio = |v: &[(i32, i32)]| v.iter().flat_map(|(a, b)| [a.to_le_bytes(), b.to_le_bytes()].concat()).collect::<Vec<u8>>();
+        let one = (1, 1);
+        let zero = (0, 1);
+        let entries: Vec<(u16, u16, u32, Vec<u8>)> = vec![
+            (254, 4, 1, long(0)),
+            (256, 4, 1, long(64)),
+            (257, 4, 1, long(48)),
+            (258, 3, 1, short(&[16])),
+            (259, 3, 1, short(&[1])),
+            (262, 3, 1, short(&[32803])),
+            (271, 2, 5, b"Test\0".to_vec()),
+            (272, 2, 5, b"Test\0".to_vec()),
+            (273, 4, 1, long(0)), // StripOffsets, filled in below
+            (277, 3, 1, short(&[1])),
+            (278, 4, 1, long(48)),
+            (279, 4, 1, long(64 * 48 * 2)),
+            (33421, 3, 2, short(&[2, 2])),
+            (33422, 1, 4, vec![0, 1, 1, 2]),
+            (50706, 1, 4, vec![1, 4, 0, 0]),
+            (50713, 3, 2, short(&[2, 2])),
+            (50714, 3, 4, short(&[256, 256, 257, 256])),
+            (50717, 4, 1, long(4095)),
+            (50721, 10, 9, ratio(&[one, zero, zero, zero, one, zero, zero, zero, one])),
+            (50728, 5, 3, ratio(&[(1, 2), one, (2, 3)])),
+            (50778, 3, 1, short(&[21])),
+        ];
+        let extra_at = 8 + 2 + 12 * entries.len() + 4;
+        let pixels_at = extra_at + entries.iter().map(|e| if e.3.len() > 4 { e.3.len().next_multiple_of(2) } else { 0 }).sum::<usize>();
+        let mut file = b"II*\0\x08\0\0\0".to_vec();
+        file.extend((entries.len() as u16).to_le_bytes());
+        let mut extra = Vec::new();
+        for (tag, kind, count, mut value) in entries {
+            if tag == 273 {
+                value = long(pixels_at as u32);
+            }
+            file.extend([tag.to_le_bytes(), kind.to_le_bytes()].concat());
+            file.extend(count.to_le_bytes());
+            if value.len() > 4 {
+                file.extend(((extra_at + extra.len()) as u32).to_le_bytes());
+                extra.extend(value);
+                extra.resize(extra.len().next_multiple_of(2), 0);
+            } else {
+                value.resize(4, 0);
+                file.extend(value);
+            }
+        }
+        file.extend([0; 4]);
+        file.extend(extra);
+        assert_eq!(file.len(), pixels_at);
+        file.extend(short(data));
+        file
+    }
+
+    #[test]
+    fn a_denoised_mosaic_keeps_fractions_and_the_sensors_levels() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("bayer.dng");
+        // The sensor's own values given back as a patch decode as the file itself does.
+        let sensor: Vec<u16> = (0..64 * 48).map(|i| 300 + (i % 64) as u16 * 50 + (i / 64) as u16 * 9).collect();
+        std::fs::write(&p, bayer_dng(&sensor)).unwrap();
+        let mosaic = crate::capture::raw_mosaic(&p).unwrap();
+        assert_eq!((mosaic.w, mosaic.h, mosaic.white), (64, 48, 4095.0));
+        assert_eq!((mosaic.black_at(0, 0), mosaic.black_at(1, 0)), (256.0, 257.0));
+        let as_is: Vec<f32> = mosaic.data.iter().map(|v| *v as f32).collect();
+        let want = decode(&p, false).unwrap().image.into_rgb32f();
+        let got = decode_cfa(&p, &as_is, 64, 48, RawCa::Off).unwrap().image.into_rgb32f();
+        let worst = want.as_raw().iter().zip(got.as_raw()).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+        assert!(worst < 2e-3 * BASELINE_GAIN, "off by {worst}");
+
+        // A smooth shadow 1.4 counts above each site's black is 1.4 counts everywhere, not 1.
+        let green = |lift: f32| {
+            let patch: Vec<f32> = (0..64 * 48).map(|i| mosaic.black_at(i / 64, i % 64) + lift).collect();
+            decode_cfa(&p, &patch, 64, 48, RawCa::Off).unwrap().image.into_rgb32f().get_pixel(32, 24)[1]
+        };
+        let ratio = green(1.4) / green(100.0);
+        // A 12-bit count is 18 steps of LibRaw's 16-bit output here, and it may lose two or three of them.
+        assert!((ratio - 0.014).abs() < 2e-3, "1.4 counts came back as {}", ratio * 100.0);
+        assert!(decode_cfa(&p, &as_is[1..], 64, 48, RawCa::Off).is_err());
+    }
+
+    /// LibRaw takes the brightest value as white when it is over 75% of the listed white. A denoiser changes that
+    /// value, by itself or by smoothing an outlier, and the rest of the photo must not change with it.
+    #[test]
+    fn a_changed_brightest_value_leaves_the_exposure_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("bayer.dng");
+        let mut sensor = vec![1200u16; 64 * 48];
+        sensor[0] = 3500;
+        std::fs::write(&p, bayer_dng(&sensor)).unwrap();
+        let at = |d: Decoded| d.image.into_rgb32f().get_pixel(32, 24)[1];
+        let own = at(decode(&p, false).unwrap());
+        for brightest in [1200.0, 3000.0, 3500.0, 3900.0, 4095.0] {
+            let mut patch = vec![1200.0f32; 64 * 48];
+            patch[0] = brightest;
+            let got = at(decode_cfa(&p, &patch, 64, 48, RawCa::Off).unwrap());
+            assert!((got / own - 1.0).abs() < 2e-3, "brightest {brightest}: {got} against {own}");
+        }
+        // The outlier repaired as a hot pixel.
+        let got = at(decode_repaired(&p, false, true, RawCa::Off).unwrap());
+        assert!((got / own - 1.0).abs() < 2e-3, "hot pixel repaired: {got} against {own}");
     }
 
     #[test]

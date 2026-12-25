@@ -10,6 +10,7 @@
 #include <new>
 
 #include <ctime>
+#include "cacorrect.h"
 #include "libraw/libraw.h"
 
 extern "C" void emu_rcd_demosaic(float *out, const float *in, int width, int height, uint32_t filters,
@@ -30,7 +31,48 @@ public:
   // Set when RCD's buffers could not be allocated; the decode then fails as out of memory.
   bool out_of_memory = false;
 
+  // Call after unpack, before the mosaic is repaired or replaced. LibRaw takes the brightest value as
+  // white when it is over three quarters of the listed white (adjust_maximum), so a denoised or repaired
+  // mosaic, whose brightest value differs, came out up to a third darker or brighter than the file's
+  // own. This reads that white from the file's mosaic, as raw2image_ex and adjust_maximum would, and
+  // develops the changed mosaic with it.
+  void keep_white() {
+    libraw_decoder_info_t decoder;
+    get_decoder_info(&decoder);
+    libraw_colordata_t *saved = new (std::nothrow) libraw_colordata_t(imgdata.color);
+    if (!saved || !imgdata.rawdata.raw_image) {
+      delete saved;
+      return;
+    }
+    adjust_bl();
+    unsigned short black[4];
+    for (int c = 0; c < 4; c++) black[c] = (unsigned short)imgdata.color.cblack[c];
+    const unsigned listed = imgdata.color.maximum - imgdata.color.black;
+    imgdata.color = *saved;
+    delete saved;
+    const libraw_image_sizes_t &s = imgdata.sizes;
+    unsigned short brightest = 0;
+    for (int row = 0; row < s.height && row + s.top_margin < s.raw_height; row++) {
+      const unsigned short *line = imgdata.rawdata.raw_image + (size_t)(row + s.top_margin) * s.raw_pitch / 2 + s.left_margin;
+      for (int col = 0; col < s.width && col + s.left_margin < s.raw_width; col++) {
+        const unsigned short b = black[fcol(row, col)];
+        if (line[col] > b && line[col] - b > brightest) brightest = line[col] - b;
+      }
+    }
+    const bool lower = !(decoder.decoder_flags & LIBRAW_DECODER_FIXEDMAXC) && brightest < listed &&
+                       brightest > listed * LIBRAW_DEFAULT_ADJUST_MAXIMUM_THRESHOLD;
+    white = lower ? (double)brightest / listed : 1.0;
+    imgdata.params.adjust_maximum_thr = 0;
+    callbacks.pre_scalecolors_cb = set_white;
+  }
+
 private:
+  // The file's white as a share of the listed one, so it holds for a mosaic scaled up by store_cfa.
+  double white = 1.0;
+  static void set_white(void *data) {
+    EmuRaw *raw = static_cast<EmuRaw *>(static_cast<LibRaw *>(data));
+    raw->imgdata.color.maximum = (unsigned)(raw->imgdata.color.maximum * raw->white + 0.5);
+  }
   static void interpolate_bayer(void *data) { static_cast<EmuRaw *>(static_cast<LibRaw *>(data))->interpolate(); }
 
   void interpolate() {
@@ -141,6 +183,8 @@ struct EmuRawInfo {
   int fixed_lens;
   // Local capture date as YYYY-MM-DD, empty when the file has none (LibRaw's EXIF timestamp).
   char date[11];
+  // LibRaw's CFA filters word: 0 for a demosaiced or unknown sensor, 9 for X-Trans, > 1000 for Bayer.
+  unsigned int filters;
 };
 
 struct EmuRawThumb {
@@ -268,6 +312,7 @@ static void fill_colour_info(LibRaw *raw, EmuRawInfo *info) {
   dng_cam_xyz(raw, info->cam_xyz);
   info->dng = raw->imgdata.idata.dng_version != 0;
   const libraw_fuji_info_t &fuji = raw->imgdata.makernotes.fuji;
+  info->filters = raw->imgdata.idata.filters;
   info->fuji_dr[0] = fuji.DynamicRangeSetting;
   info->fuji_dr[1] = fuji.DevelopmentDynamicRange;
   info->fuji_dr[2] = fuji.AutoDynamicRange;
@@ -319,9 +364,141 @@ void emu_omp_root(void) {
 #endif
 }
 
+// The colour pattern and levels of an unpacked Bayer or X-Trans file (everything in EmuRawMosaic).
+// False for any other sensor, or when LibRaw kept no single-plane raw_image.
+static bool mosaic_layout(LibRaw *raw, EmuRawMosaic *m) {
+  const libraw_image_sizes_t &s = raw->imgdata.sizes;
+  const libraw_colordata_t &c = raw->imgdata.color;
+  const bool xtrans = raw->imgdata.idata.filters == 9;
+  const bool bayer = raw->imgdata.idata.filters > 1000 && raw->imgdata.idata.colors == 3;
+  if (!raw->imgdata.rawdata.raw_image || !(xtrans || bayer)) return false;
+  m->width = s.width;
+  m->height = s.height;
+  m->flip = s.flip;
+  m->pattern_size = xtrans ? 6 : 2;
+  for (int i = 0; i < 6; i++)
+    for (int j = 0; j < 6; j++) {
+      int col = raw->COLOR(i, j);
+      m->pattern[i][j] = (unsigned char)(col == 3 ? 1 : col);
+    }
+  for (int k = 0; k < 3; k++) {
+    m->black[k] = (float)(c.black + c.cblack[k]);
+    m->pre_mul[k] = c.pre_mul[k];
+  }
+  // A black pattern that doesn't repeat within the colour pattern can't be given per cell; it then
+  // adds its mean, as LibRaw's black-level statistics do (colordata.cpp).
+  const unsigned pr = c.cblack[4], pc = c.cblack[5];
+  const bool tiles = pr && pc && m->pattern_size % pr == 0 && m->pattern_size % pc == 0;
+  float pattern_mean = 0;
+  if (pr && pc && !tiles) {
+    for (unsigned k = 0; k < pr * pc && k < 4096; k++) pattern_mean += c.cblack[6 + k];
+    pattern_mean /= pr * pc;
+  }
+  for (int i = 0; i < 6; i++)
+    for (int j = 0; j < 6; j++) {
+      const int ch = raw->COLOR(i, j);
+      float b = (float)(c.black + c.cblack[ch >= 0 && ch < 4 ? ch : 0]);
+      if (tiles) b += c.cblack[6 + (i % pr) * pc + j % pc];
+      else b += pattern_mean;
+      m->black_cell[i][j] = b;
+    }
+  m->white = (float)c.maximum;
+  return true;
+}
+
+// The as-shot white balance, green = 1, as darktable's modules after its white balance see it.
+static void as_shot_gains(const LibRaw *raw, float mul[3]) {
+  const float *cam = raw->imgdata.color.cam_mul, *pre = raw->imgdata.color.pre_mul;
+  const float *src = cam[0] > 0 && cam[1] > 0 && cam[2] > 0 ? cam : pre;
+  for (int k = 0; k < 3; k++) mul[k] = src[0] > 0 && src[1] > 0 && src[2] > 0 ? src[k] / src[1] : 1.0f;
+}
+
+// Hot pixel repair on the visible area of the unpacked mosaic (hotpixels.rs), before LibRaw
+// demosaics it or a denoiser reads it. Normalised with the as-shot white balance, green = 1, as
+// darktable's hotpixels runs after its white balance. Returns how many sites were repaired.
+int emu_hot_pixels(unsigned short *data, int w, int h, size_t stride, int size, const unsigned char (*pattern)[6],
+                   const float (*black_cell)[6], float white, const float *mul);
+static int fix_hot_pixels(LibRaw *raw) {
+  EmuRawMosaic m;
+  if (!mosaic_layout(raw, &m)) return 0;
+  const libraw_image_sizes_t &s = raw->imgdata.sizes;
+  float mul[3];
+  as_shot_gains(raw, mul);
+  const size_t stride = s.raw_pitch / 2;
+  unsigned short *data = raw->imgdata.rawdata.raw_image + (size_t)s.top_margin * stride + s.left_margin;
+  return emu_hot_pixels(data, m.width, m.height, stride, m.pattern_size, m.pattern, m.black_cell, m.white, mul);
+}
+
+// Replace the visible mosaic with `patch` (width × height raw counts with fractions). LibRaw's input
+// is whole numbers, so the patch, black and white all go in multiplied by the largest whole factor
+// that fits 16 bits (17 for 12-bit files, 4 for 14-bit); LibRaw divides by white - black, so only the
+// rounding changes.
+static void store_cfa(LibRaw *raw, const float *patch) {
+  const libraw_image_sizes_t &s = raw->imgdata.sizes;
+  unsigned short *dst = raw->imgdata.rawdata.raw_image;
+  // dcraw_process starts again from rawdata.color. Phase One's own black tables can't be scaled.
+  libraw_colordata_t &c = raw->imgdata.rawdata.color;
+  const bool own_black = raw->imgdata.rawdata.ph1_cblack || raw->imgdata.rawdata.ph1_rblack;
+  const unsigned fine = !own_black && c.maximum > 0 && c.maximum < 65535 ? 65535 / c.maximum : 1;
+  c.maximum *= fine;
+  c.black *= fine;
+  for (int k = 0; k < 4; k++) c.cblack[k] *= fine;
+  for (unsigned k = 0; k < c.cblack[4] * c.cblack[5] && 6 + k < LIBRAW_CBLACK_SIZE; k++) c.cblack[6 + k] *= fine;
+  for (int row = 0; row < s.height; row++) {
+    unsigned short *line = dst + (size_t)(row + s.top_margin) * s.raw_pitch / 2 + s.left_margin;
+    const float *from = patch + (size_t)row * s.width;
+    for (int col = 0; col < s.width; col++) {
+      const float v = from[col] * fine + 0.5f;
+      line[col] = v >= 65535.0f ? 65535 : v > 0.0f ? (unsigned short)v : 0;
+    }
+  }
+}
+
+// Lateral chromatic aberration on the mosaic (cacorrect.cpp), before LibRaw demosaics it.
+// `measure`: find the shifts and keep them in `fit`; otherwise apply those already there.
+// `done` tells whether the mosaic was corrected: not for X-Trans, nor where nothing could be measured.
+typedef struct {
+  int measure;
+  int done;
+  EmuCaFit fit;
+} EmuCa;
+
+// `patch` is a denoiser's mosaic in raw counts, or NULL for the file's own. The result is stored in
+// the file's mosaic; false leaves that untouched.
+static bool correct_ca(LibRaw *raw, const float *patch, EmuCa *ca) {
+  ca->done = 0;
+  EmuRawMosaic m;
+  if (!mosaic_layout(raw, &m) || m.pattern_size != 2) return false;
+  const libraw_image_sizes_t &s = raw->imgdata.sizes;
+  float *cfa = static_cast<float *>(malloc(sizeof(float) * m.width * m.height));
+  if (!cfa) return false;
+  const unsigned short *data = raw->imgdata.rawdata.raw_image + (size_t)s.top_margin * s.raw_pitch / 2 + s.left_margin;
+  for (int row = 0; row < m.height; row++)
+    for (int col = 0; col < m.width; col++) {
+      const float black = m.black_cell[row & 1][col & 1];
+      const size_t i = (size_t)row * m.width + col;
+      const float v = patch ? patch[i] : (float)data[(size_t)row * s.raw_pitch / 2 + col];
+      cfa[i] = (v - black) / (m.white - black);
+    }
+  float mul[3];
+  as_shot_gains(raw, mul);
+  if (emu_ca_correct(cfa, m.width, m.height, m.pattern, mul, EMU_CA_AVOID_SHIFT, &ca->fit, !ca->measure)) {
+    for (int row = 0; row < m.height; row++)
+      for (int col = 0; col < m.width; col++) {
+        const float black = m.black_cell[row & 1][col & 1];
+        float &v = cfa[(size_t)row * m.width + col];
+        v = v * (m.white - black) + black;
+      }
+    store_cfa(raw, cfa);
+    ca->done = 1;
+  }
+  free(cfa);
+  return ca->done != 0;
+}
+
 // Decode to 16-bit linear camera RGB, white balanced as shot and oriented.
 // On success `*out` holds an image for emu_raw_free and its pixels start at `*pixels`.
-int emu_raw_decode(const char *path, int half, EmuRawInfo *info, void **out, const unsigned short **pixels,
+int emu_raw_decode(const char *path, int half, int hot, EmuCa *ca, EmuRawInfo *info, void **out, const unsigned short **pixels,
                    char *err, size_t errlen) {
 #ifdef LIBRAW_USE_OPENMP
   // Full X-Trans demosaicing benefits from the efficiency cores too. Keep small
@@ -354,6 +531,11 @@ int emu_raw_decode(const char *path, int half, EmuRawInfo *info, void **out, con
     delete raw;
     return rc;
   }
+  // LibRaw clears idata.filters while processing at half size, so the word read
+  // back afterwards (fill_colour_info) would call every sensor "other" and the
+  // panel would disable NoiseTamer. Capture it at open, when identify
+  // has set it, and prefer it whenever it classifies (9 = X-Trans, >1000 = Bayer).
+  const unsigned int open_filters = raw->imgdata.idata.filters;
   // The photo's size, read before processing: with half_size, dcraw_process shrinks
   // imgdata.sizes to the half-size image, and the preview then claimed the photo was
   // half as big as it is (so 100% zoom showed 50%).
@@ -366,6 +548,9 @@ int emu_raw_decode(const char *path, int half, EmuRawInfo *info, void **out, con
     delete raw;
     return rc;
   }
+  if (hot || ca) raw->keep_white();
+  if (hot) fix_hot_pixels(raw);
+  if (ca) correct_ca(raw, NULL, ca);
   if ((rc = raw->dcraw_process()) == LIBRAW_SUCCESS && raw->out_of_memory) rc = LIBRAW_UNSUFFICIENT_MEMORY;
   if (rc != LIBRAW_SUCCESS) {
     set_error(err, errlen, "process", rc);
@@ -388,6 +573,7 @@ int emu_raw_decode(const char *path, int half, EmuRawInfo *info, void **out, con
   info->width = img->width;
   info->height = img->height;
   fill_colour_info(raw, info);
+  if (open_filters == 9 || open_filters > 1000) info->filters = open_filters;
   // A full decode is the photo's size; a half-size one takes it from before processing.
   info->left_margin = open_left;
   info->top_margin = open_top;
@@ -395,6 +581,87 @@ int emu_raw_decode(const char *path, int half, EmuRawInfo *info, void **out, con
   info->full_width = half ? open_w : img->width;
   info->full_height = half ? open_h : img->height;
 
+  *out = img;
+  *pixels = reinterpret_cast<const unsigned short *>(img->data);
+  delete raw;
+  return LIBRAW_SUCCESS;
+}
+
+// Decode to 16-bit camera RGB from a CFA patched by a denoiser (NoiseTamer). The
+// patch is the visible sensor area in sensor orientation, as emu_raw_mosaic
+// returns it; LibRaw then white balances, demosaics and orients it exactly as
+// emu_raw_decode does. The model runs on the mosaic, so this replaces the
+// demosaic input rather than its output.
+//
+// The patch is in raw counts with fractions, kept as finely as 16 bits allow (store_cfa). With `ca`
+// its colour fringes are corrected too: after the denoiser, whose noise model needs the sensor's own noise.
+int emu_raw_decode_cfa(const char *path, const float *patch, int pw, int ph, EmuCa *ca, EmuRawInfo *info, void **out,
+                       const unsigned short **pixels, char *err, size_t errlen) {
+  if (!patch || pw <= 0 || ph <= 0) {
+    if (err && errlen) snprintf(err, errlen, "invalid CFA patch");
+    return LIBRAW_UNSPECIFIED_ERROR;
+  }
+  EmuRaw *raw = new (std::nothrow) EmuRaw();
+  if (!raw) return LIBRAW_UNSUFFICIENT_MEMORY;
+  libraw_output_params_t &p = raw->imgdata.params;
+  p.output_color = 0;  // stay in camera space
+  p.output_bps = 16;
+  p.gamm[0] = 1.0;
+  p.gamm[1] = 1.0;
+  p.no_auto_bright = 1;
+  p.use_camera_wb = 1;
+  p.half_size = 0;
+  p.highlight = 0;  // clip
+
+  int rc = emu_open(raw, path);
+  if (rc != LIBRAW_SUCCESS) {
+    set_error(err, errlen, "open", rc);
+    delete raw;
+    return rc;
+  }
+  const unsigned int open_filters = raw->imgdata.idata.filters;
+  const libraw_image_sizes_t &opened = raw->imgdata.sizes;
+  const int open_left = opened.left_margin, open_top = opened.top_margin, open_flip = opened.flip;
+  if ((rc = raw->unpack()) != LIBRAW_SUCCESS) {
+    set_error(err, errlen, "unpack", rc);
+    delete raw;
+    return rc;
+  }
+  const libraw_image_sizes_t &s = raw->imgdata.sizes;
+  if (!raw->imgdata.rawdata.raw_image || s.width != pw || s.height != ph) {
+    if (err && errlen) snprintf(err, errlen, "CFA patch does not match the sensor image");
+    delete raw;
+    return LIBRAW_UNSPECIFIED_ERROR;
+  }
+  raw->keep_white();
+  if (!ca || !correct_ca(raw, patch, ca)) store_cfa(raw, patch);
+  if ((rc = raw->dcraw_process()) == LIBRAW_SUCCESS && raw->out_of_memory) rc = LIBRAW_UNSUFFICIENT_MEMORY;
+  if (rc != LIBRAW_SUCCESS) {
+    set_error(err, errlen, "process", rc);
+    delete raw;
+    return rc;
+  }
+  libraw_processed_image_t *img = raw->dcraw_make_mem_image(&rc);
+  if (!img) {
+    set_error(err, errlen, "image", rc);
+    delete raw;
+    return rc;
+  }
+  if (img->type != LIBRAW_IMAGE_BITMAP || img->colors != 3 || img->bits != 16) {
+    if (err && errlen) snprintf(err, errlen, "unexpected output format");
+    LibRaw::dcraw_clear_mem(img);
+    delete raw;
+    return LIBRAW_UNSPECIFIED_ERROR;
+  }
+  info->width = img->width;
+  info->height = img->height;
+  fill_colour_info(raw, info);
+  if (open_filters == 9 || open_filters > 1000) info->filters = open_filters;
+  info->left_margin = open_left;
+  info->top_margin = open_top;
+  info->flip = open_flip;
+  info->full_width = img->width;
+  info->full_height = img->height;
   *out = img;
   *pixels = reinterpret_cast<const unsigned short *>(img->data);
   delete raw;
@@ -452,7 +719,7 @@ int emu_raw_thumb(const char *path, EmuRawThumb *thumb, void **out, char *err, s
 
 // The visible sensor data, unprocessed. On success `*data` is width × height
 // values from malloc, for emu_raw_free_mosaic.
-int emu_raw_mosaic(const char *path, EmuRawMosaic *m, unsigned short **data, char *err, size_t errlen) {
+int emu_raw_mosaic(const char *path, int hot, EmuRawMosaic *m, unsigned short **data, char *err, size_t errlen) {
   LibRaw *raw = new (std::nothrow) LibRaw(0);
   if (!raw) return LIBRAW_UNSUFFICIENT_MEMORY;
   int rc = emu_open(raw, path);
@@ -467,46 +734,13 @@ int emu_raw_mosaic(const char *path, EmuRawMosaic *m, unsigned short **data, cha
     return rc;
   }
   const libraw_image_sizes_t &s = raw->imgdata.sizes;
-  const libraw_colordata_t &c = raw->imgdata.color;
-  const unsigned short *src = raw->imgdata.rawdata.raw_image;
-  const bool xtrans = raw->imgdata.idata.filters == 9;
-  const bool bayer = raw->imgdata.idata.filters > 1000 && raw->imgdata.idata.colors == 3;
-  if (!src || !(xtrans || bayer)) {
+  if (!mosaic_layout(raw, m)) {
     if (err && errlen) snprintf(err, errlen, "not a Bayer or X-Trans file");
     delete raw;
     return LIBRAW_UNSPECIFIED_ERROR;
   }
-  m->width = s.width;
-  m->height = s.height;
-  m->flip = s.flip;
-  m->pattern_size = xtrans ? 6 : 2;
-  for (int i = 0; i < 6; i++)
-    for (int j = 0; j < 6; j++) {
-      int col = raw->COLOR(i, j);
-      m->pattern[i][j] = (unsigned char)(col == 3 ? 1 : col);
-    }
-  for (int k = 0; k < 3; k++) {
-    m->black[k] = (float)(c.black + c.cblack[k]);
-    m->pre_mul[k] = c.pre_mul[k];
-  }
-  // A black pattern that doesn't repeat within the colour pattern can't be given per cell; it then
-  // adds its mean, as LibRaw's black-level statistics do (colordata.cpp).
-  const unsigned pr = c.cblack[4], pc = c.cblack[5];
-  const bool tiles = pr && pc && m->pattern_size % pr == 0 && m->pattern_size % pc == 0;
-  float pattern_mean = 0;
-  if (pr && pc && !tiles) {
-    for (unsigned k = 0; k < pr * pc && k < 4096; k++) pattern_mean += c.cblack[6 + k];
-    pattern_mean /= pr * pc;
-  }
-  for (int i = 0; i < 6; i++)
-    for (int j = 0; j < 6; j++) {
-      const int ch = raw->COLOR(i, j);
-      float b = (float)(c.black + c.cblack[ch >= 0 && ch < 4 ? ch : 0]);
-      if (tiles) b += c.cblack[6 + (i % pr) * pc + j % pc];
-      else b += pattern_mean;
-      m->black_cell[i][j] = b;
-    }
-  m->white = (float)c.maximum;
+  if (hot) fix_hot_pixels(raw);
+  const unsigned short *src = raw->imgdata.rawdata.raw_image;
   unsigned short *out = static_cast<unsigned short *>(malloc(sizeof(unsigned short) * s.width * s.height));
   if (!out) {
     delete raw;

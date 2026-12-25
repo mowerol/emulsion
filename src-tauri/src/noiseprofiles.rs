@@ -111,9 +111,39 @@ pub fn for_camera(make: &str, model: &str, exif_iso: f32) -> NoiseProfile {
     generic()
 }
 
+/// The camera's (a, b) at `exif_iso` for NoiseTamer's noise rule (`photo_noise`): [`for_camera`] inside
+/// the camera's rows; outside them the nearest row rather than the generic profile, and None for a camera
+/// darktable has no rows for. Emulsion's deviation, not darktable's: the end rows were
+/// checked against measured noise, while the generic profile describes no camera.
+pub fn nearest_or_interpolated(make: &str, model: &str, exif_iso: f32) -> Option<([f32; 3], [f32; 3])> {
+    let profiles = matching(make, model);
+    let (first, last) = (profiles.first()?, profiles.last()?);
+    let iso = exif_iso as i32;
+    let row = |p: &Entry| (p.a.map(|v| v as f32), p.b.map(|v| v as f32));
+    if iso <= first.iso as i32 {
+        return Some(row(first));
+    }
+    if iso >= last.iso as i32 {
+        return Some(row(last));
+    }
+    let p = for_camera(make, model, exif_iso);
+    (!p.generic).then_some((p.a, p.b))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nearest_or_interpolated_clamps_to_the_end_rows() {
+        let rows = matching("Fujifilm", "X-T30 II");
+        let (lo, hi) = (rows.first().unwrap(), rows.last().unwrap());
+        assert_eq!(nearest_or_interpolated("Fujifilm", "X-T30 II", 100.0).unwrap().0, lo.a.map(|v| v as f32));
+        assert_eq!(nearest_or_interpolated("Fujifilm", "X-T30 II", 1e6).unwrap().1, hi.b.map(|v| v as f32));
+        let mid = for_camera("Fujifilm", "X-T30 II", 1800.0);
+        assert_eq!(nearest_or_interpolated("Fujifilm", "X-T30 II", 1800.0).unwrap(), (mid.a, mid.b));
+        assert!(nearest_or_interpolated("Nobody", "Nothing", 1600.0).is_none());
+    }
 
     #[test]
     fn exact_iso_uses_that_profile() {

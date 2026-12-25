@@ -312,6 +312,8 @@ export function preRetouchKey(source: string, recipe: Pick<Recipe, 'lens' | 'wb'
   // 'auto', null stand where the retired camera profile choice was, so keys made before stay valid.
   // Appended only when present, so keys (and the native patch cache) made before it stay valid.
   if (recipe.profiledDenoise != null) key.push(recipe.profiledDenoise);
+  if (recipe.hotPixels === true) key.push({ hotPixels: true });
+  if (recipe.rawCa === true) key.push({ rawCa: true });
   // A Fuji recipe look's white balance and shift (the white balance stage applies them).
   const lut = recipe.lookEnabled ? profileSettingsFor(recipe as Recipe)?.lut : null;
   if (lut?.kind === 'fuji') key.push({ fujiWb: recipe.wb ? null : lut.recipe.wb, shift: lut.recipe.wbShift, amount: recipe.lookAmount });

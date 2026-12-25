@@ -87,6 +87,7 @@ export function ColourGradingControls({ recipe, visibleControls }: { recipe: Rec
       <input id={`grade-${key}`} className="number" type="number" min={min * scale} max={max * scale} step={step * scale} value={Number((value * scale).toFixed(3))} onChange={e => { if (e.target.value !== '' && Number.isFinite(e.target.valueAsNumber)) change({ [key]: Math.max(min, Math.min(max, e.target.valueAsNumber / scale)) }); }} />
     </div>;
   };
+  const reach = tone === 'midtones' ? ' Midtones can also affect shadows and highlights.' : '';
   const tintVisible = showWheel || TONES.some(t => (['H', 'C', 'Y'] as const).some(k => shown(`${t}_${k}`)));
   const colourVisible = TONES.some(t => (['saturation', 'chroma', 'brilliance'] as const).some(k => shown(`${k}_${t}`)));
   const advanced: GradeKey[] = ['mask_grey_fulcrum', 'shadows_weight', 'highlights_weight', 'hue_angle', 'white_fulcrum', 'grey_fulcrum'];
@@ -108,22 +109,17 @@ export function ColourGradingControls({ recipe, visibleControls }: { recipe: Rec
       {!shown(C) && <label><span>Amount (%)</span><input className="number" type="number" aria-label={`${NAMES[tone]} wheel tint amount`} min={0} max={100} step={0.1} value={Number((chroma * 100).toFixed(2))}
         onChange={e => { const v = e.currentTarget.valueAsNumber; if (e.currentTarget.value !== '' && Number.isFinite(v)) change({ [C]: Math.max(0, Math.min(1, v / 100)) }); }} /></label>}
     </div>}
-    {row(H, 'Tint hue (°)')}{row(C, 'Tint amount', 'Adds the selected colour, including to neutral areas.')}{row(Y, 'Lightness', 'Brightens or darkens using the selected tonal wheel.')}
-    {tone === 'shadows' && shown(Y) && <p className="hint">Lightness shares the Shadows control.</p>}
-    {tone === 'midtones' && shown(Y) && <p className="hint">Midtone tint and lightness can also affect shadows and highlights.</p>}
+    {row(H, 'Tint hue (°)')}{row(C, 'Tint amount', `Adds the selected colour, including to neutral areas.${reach}`)}{row(Y, 'Lightness', `Brightens or darkens this tonal range.${tone === 'shadows' ? ' The same control as the Shadows slider.' : reach}`)}
     <button className="link" type="button" onClick={() => reset([H, C, Y])}>{shown(Y) ? 'Reset tint & lightness' : 'Reset tint'}</button>
     </>}
     {colourVisible && <details className="grade-details" open><summary>Colour &amp; brightness</summary>
       <Segmented label="Colour and brightness range" options={options} value={byTone} onChange={setByTone} />
       <RangePreview recipe={recipe} tone={byTone} />
-      <p className="hint">Adjusts existing colour. Use the wheel to tint neutral areas.</p>
-      {row(`saturation_${byTone}`, 'Saturation', 'Changes perceived colour intensity; lightness can also change.')}{row(`chroma_${byTone}`, 'Colourfulness', 'Chroma: changes colour intensity while preserving luminance.')}{row(`brilliance_${byTone}`, 'Brightness', 'Brilliance: brightens or darkens perceptually, adjusting colourfulness with it.')}
-      {byTone === 'global' && <p className="hint">Saturation shares the main Saturation control.</p>}
+      {row(`saturation_${byTone}`, 'Saturation', `Changes how strong existing colours look; lightness can also change.${byTone === 'global' ? ' The same control as the main Saturation slider.' : ''}`)}{row(`chroma_${byTone}`, 'Colourfulness', 'Chroma: changes how strong existing colours are without changing luminance. Use the wheel to tint neutral areas.')}{row(`brilliance_${byTone}`, 'Brightness', 'Brilliance: brightens or darkens perceptually, adjusting colourfulness with it.')}
       <button className="link" type="button" onClick={() => reset([`saturation_${byTone}`, `chroma_${byTone}`, `brilliance_${byTone}`])}>Reset colour &amp; brightness</button>
     </details>}
     {advanced.some(shown) && <details className="grade-details" open={!tintVisible && !colourVisible}><summary>Tonal ranges &amp; advanced</summary>
-      <p className="hint">Ranges overlap and are measured before the tone curve. A lower Tone split targets darker tones with Shadows and Midtones.</p>
-      {row('mask_grey_fulcrum', 'Tone split', 'The scene luminance where shadows and highlights have equal weight. The graph shows the resulting ranges.')}
+      {row('mask_grey_fulcrum', 'Tone split', 'Where shadows and highlights have equal weight, measured before the tone curve. Lower it to aim Shadows and Midtones at darker tones. The ranges overlap, as the graph shows.')}
       {row('shadows_weight', 'Shadow fall-off', 'Higher values narrow the transition out of shadows.')}{row('highlights_weight', 'Highlight fall-off', 'Higher values narrow the transition into highlights.')}
       {row('hue_angle', 'Hue shift (°)')}{row('white_fulcrum', 'White point (EV)', 'Normalises the midtone power and perceptual brightness calculations; this does not set output clipping.')}{row('grey_fulcrum', 'Contrast pivot', 'Luminance that stays unchanged when Contrast moves.')}
       <button className="link" type="button" onClick={() => reset(['hue_angle', 'shadows_weight', 'highlights_weight', 'mask_grey_fulcrum', 'white_fulcrum', 'grey_fulcrum'])}>Reset ranges</button>

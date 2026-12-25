@@ -26,7 +26,7 @@ struct EmuRawMosaic {
 }
 
 unsafe extern "C" {
-    fn emu_raw_mosaic(path: *const c_char, m: *mut EmuRawMosaic, data: *mut *mut u16, err: *mut c_char, errlen: usize) -> c_int;
+    fn emu_raw_mosaic(path: *const c_char, hot: c_int, m: *mut EmuRawMosaic, data: *mut *mut u16, err: *mut c_char, errlen: usize) -> c_int;
     fn emu_raw_free_mosaic(data: *mut u16);
 }
 
@@ -60,31 +60,66 @@ impl Mosaic {
     }
 }
 
-/// Read and scale the raw mosaic of a Bayer or X-Trans file.
-pub fn mosaic(path: &Path) -> Result<Mosaic, String> {
+/// The undemosaiced sensor data exactly as LibRaw unpacked it, with the black and white levels
+/// needed to normalize it. NoiseTamer runs on this, before demosaicing.
+pub struct RawMosaic {
+    pub w: usize,
+    pub h: usize,
+    pub flip: i32,
+    /// 2 (Bayer) or 6 (X-Trans).
+    pub size: usize,
+    pub pattern: [[u8; 6]; 6],
+    pub black: [f32; 3],
+    pub white: f32,
+    pub data: Vec<u16>,
+    pub pre_mul: [f32; 3],
+    /// Black level of each pattern cell as LibRaw subtracts it (black, the cell's channel's cblack with the
+    /// second green's own, and the cblack[6...] pattern). `black` gives the first green's for both greens and
+    /// leaves out the pattern: some cameras (the Fujifilm GFX 100) keep their whole black there.
+    pub black_cell: [[f32; 6]; 6],
+}
+
+impl RawMosaic {
+    /// Black level of a sensor pixel: its pattern cell's (second green and cblack pattern included).
+    pub fn black_at(&self, row: usize, col: usize) -> f32 {
+        self.black_cell[row % self.size][col % self.size]
+    }
+}
+
+/// Read the raw mosaic without scaling or white balancing it.
+pub fn raw_mosaic(path: &Path) -> Result<RawMosaic, String> {
+    raw_mosaic_hot(path, false)
+}
+
+/// `raw_mosaic`, with hot pixels repaired first when `hot_pixels` (hotpixels.rs).
+pub fn raw_mosaic_hot(path: &Path, hot_pixels: bool) -> Result<RawMosaic, String> {
     let cpath = std::ffi::CString::new(path.to_string_lossy().as_bytes()).map_err(|_| "bad path".to_string())?;
     let mut m = EmuRawMosaic { width: 0, height: 0, flip: 0, pattern_size: 0, pattern: [[0; 6]; 6], black: [0.0; 3], white: 0.0, pre_mul: [0.0; 3], black_cell: [[0.0; 6]; 6] };
     let mut data: *mut u16 = std::ptr::null_mut();
     let mut err = [0 as c_char; 256];
     crate::raw::openmp_root();
-    let rc = unsafe { emu_raw_mosaic(cpath.as_ptr(), &mut m, &mut data, err.as_mut_ptr(), err.len()) };
+    let rc = unsafe { emu_raw_mosaic(cpath.as_ptr(), hot_pixels as c_int, &mut m, &mut data, err.as_mut_ptr(), err.len()) };
     if rc != 0 {
         return Err(unsafe { std::ffi::CStr::from_ptr(err.as_ptr()) }.to_string_lossy().into_owned());
     }
     let (w, h) = (m.width as usize, m.height as usize);
-    let raw = unsafe { std::slice::from_raw_parts(data, w * h) };
-    let out = scaled(&m, raw);
+    let pixels = unsafe { std::slice::from_raw_parts(data, w * h) }.to_vec();
     unsafe { emu_raw_free_mosaic(data) };
-    Ok(out)
+    Ok(RawMosaic { w, h, flip: m.flip, size: m.pattern_size as usize, pattern: m.pattern, black: m.black, white: m.white, data: pixels, pre_mul: m.pre_mul, black_cell: m.black_cell })
+}
+
+/// Read and scale the raw mosaic of a Bayer or X-Trans file.
+pub fn mosaic(path: &Path) -> Result<Mosaic, String> {
+    Ok(scaled(&raw_mosaic(path)?))
 }
 
 /// calculate_scale_mul and scaleColors, with LibRaw's daylight multipliers as RawTherapee's pre_mul and
 /// each pattern cell's own black, so a second green with its own black is its own channel.
-fn scaled(m: &EmuRawMosaic, raw: &[u16]) -> Mosaic {
-    let (w, h) = (m.width as usize, m.height as usize);
+fn scaled(m: &RawMosaic) -> Mosaic {
+    let (w, h) = (m.w, m.h);
     let pre = if m.pre_mul.iter().all(|v| *v > 0.0) { m.pre_mul } else { [1.0; 3] };
     let max_pre = pre.iter().cloned().fold(0.0f32, f32::max);
-    let size = m.pattern_size as usize;
+    let size = m.size;
     let black = &m.black_cell;
     let scale: [[f32; 6]; 6] = std::array::from_fn(|i| std::array::from_fn(|j| {
         pre[m.pattern[i][j] as usize] / max_pre * 65535.0 / (m.white - black[i][j])
@@ -93,7 +128,7 @@ fn scaled(m: &EmuRawMosaic, raw: &[u16]) -> Mosaic {
     for row in 0..h {
         for col in 0..w {
             let (i, j) = (row % size, col % size);
-            out[row * w + col] = (raw[row * w + col] as f32 - black[i][j]).max(0.0) * scale[i][j];
+            out[row * w + col] = (m.data[row * w + col] as f32 - black[i][j]).max(0.0) * scale[i][j];
         }
     }
     // The clip level, the same for every cell of a colour: (white - black) x scale.
@@ -321,11 +356,11 @@ mod tests {
                 black_cell[i][j] = if (i % 2, j % 2) == (1, 0) { 255.0 } else { 254.0 };
             }
         }
-        let m = EmuRawMosaic {
-            width: 2, height: 2, flip: 0, pattern_size: 2, pattern, black: [254.0; 3], white: 4095.0,
-            pre_mul: [2.0, 1.0, 1.5], black_cell,
+        let m = RawMosaic {
+            w: 2, h: 2, flip: 0, size: 2, pattern, black: [254.0; 3], white: 4095.0,
+            pre_mul: [2.0, 1.0, 1.5], black_cell, data: vec![1254, 354, 355, 200],
         };
-        let s = scaled(&m, &[1254, 354, 355, 200]);
+        let s = scaled(&m);
         let unit = |c: usize, black: f32| [2.0f32, 1.0, 1.5][c] / 2.0 * 65535.0 / (4095.0 - black);
         assert_eq!(s.data[0], 1000.0 * unit(0, 254.0));
         assert_eq!(s.data[1], 100.0 * unit(1, 254.0));

@@ -129,10 +129,13 @@ pub async fn read_reference_photo(path: String) -> Result<Response, String> {
 }
 
 #[tauri::command]
-pub async fn load_image(app: tauri::AppHandle, paths: State<'_, AppPaths>, path: String, max_edge: Option<u32>, noise_reduction: Option<bool>) -> Result<Response, String> {
+pub async fn load_image(app: tauri::AppHandle, paths: State<'_, AppPaths>, path: String, max_edge: Option<u32>, noise_reduction: Option<String>, hot_pixels: Option<bool>, raw_ca: Option<bool>) -> Result<Response, String> {
     let cache = paths.cache_dir.parent().unwrap_or(&paths.cache_dir).join("noise-reduction");
-    let bytes = blocking(move || if noise_reduction.unwrap_or(false) { crate::noise_cache::load(&app, &cache, Path::new(&path), max_edge) }
-        else { decode::load_for_engine(Path::new(&path), max_edge) }).await?;
+    let repairs = raw::Repairs { hot_pixels: hot_pixels == Some(true), ca: raw_ca == Some(true) };
+    let bytes = blocking(move || match noise_reduction.as_deref() {
+        Some(model) => crate::noise_cache::load(&app, &cache, Path::new(&path), max_edge, model, repairs),
+        None => decode::load_for_engine_repaired(Path::new(&path), max_edge, repairs),
+    }).await?;
     Ok(Response::new(bytes))
 }
 

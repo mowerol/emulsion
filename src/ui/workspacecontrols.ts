@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Catalogue adapters use the same parameter ranges and recipe writers as the standard panels.
 import { SLIDERS, COLOR_CHANNELS, defaultRecipe, resetSection, sliderApplies, sliderDefault, withColorValue, withSlider, type Recipe, type SectionId } from '../film/recipe';
-import { effectiveWb, type CameraWhites } from '../film/fujilooks';
+import { effectiveWb } from '../film/fujilooks';
+import type { CameraMetadata } from '../film/profiles';
 import { gradeDefault, gradeRange, gradeSoftRange, gradeValue, updateGrade, type GradeKey } from '../film/grading';
 import { CB_DEFAULTS } from '../engine/colorbalance';
 import { clampWhiteBalance, D65_XY, MAX_TEMPERATURE, MAX_TINT, MIN_TEMPERATURE, temperatureTint, type Xy } from '../engine/whitebalance';
@@ -9,7 +10,7 @@ import { LENS_DEFAULTS, lensSupport, normalizeLens, type LensMetadata } from '..
 import { normalizePerspective, PERSPECTIVE_DEFAULTS } from '../engine/perspective';
 import { CHROMA_ONLY, effectiveProfiled, NOISE_DEFAULTS, PROFILED_OFF, profiledEnabled, RAW_PROFILED_DEFAULT, type ProfiledDenoise } from '../film/noisereduction';
 
-export interface ControlContext { white: Xy | null; raw?: boolean; lens?: LensMetadata | null; cropping?: boolean; camera?: CameraWhites }
+export interface ControlContext { white: Xy | null; raw?: boolean; lens?: LensMetadata | null; cropping?: boolean; camera?: Pick<CameraMetadata, 'autoWhite' | 'presetWhites' | 'sensor' | 'rawCa'> | null }
 export interface WorkspaceSlider {
   id: string; label: string; category: string; hint?: string;
   min: number; max: number; step: number; soft?: [number, number]; log?: boolean; entryScale?: number;
@@ -95,6 +96,7 @@ const lens: WorkspaceSlider[] = (['distortionAmount', 'redAmount', 'blueAmount',
       if (!c.raw) return 'Lens corrections are available for RAW photos.';
       if (!c.lens?.correction) return c.lens === undefined ? 'Reading lens information…' : 'No embedded lens correction profile is available.';
       if (!lensSupport(c.lens.correction)[feature]) return 'This correction is not available in the lens profile.';
+      if (feature === 'ca' && r.rawCa && c.camera?.sensor === 'bayer' && c.camera.rawCa !== false) return 'Remove colour fringes takes its place.';
       const p = r.lens ?? LENS_DEFAULTS;
       return !p.enabled || !p[feature] ? 'This lens correction is turned off.' : undefined;
     },
@@ -115,15 +117,15 @@ export const WORKSPACE_SLIDERS = [...basic, ...wb, ...grading, ...hsl, ...noise,
 export const WORKSPACE_BLOCKS: WorkspaceBlock[] = [
   { id: 'look-picker', label: 'Look picker', category: 'Tools', fields: [] },
   { id: 'grading-wheel', label: 'Colour wheel', category: 'Tools', fields: grading.filter(d => /_[HC]$/.test(d.id)).map(d => d.id) },
-  { id: 'lens-tools', label: 'Profile and correction switches', category: 'Tools', fields: [], recipeFields: ['lens'], reset: r => ({ ...r, lens: normalizeLens({ ...LENS_DEFAULTS, ...r.lens, enabled: true, distortion: true, ca: true, vignette: true }) }) },
+  { id: 'lens-tools', label: 'Profile and correction switches', category: 'Tools', fields: [], recipeFields: ['lens', 'rawCa'], reset: r => ({ ...r, rawCa: undefined, lens: normalizeLens({ ...LENS_DEFAULTS, ...r.lens, enabled: true, distortion: true, ca: true, vignette: true }) }) },
   { id: 'transform-tools', label: 'Auto correction and crop constraint', category: 'Tools', fields: [], recipeFields: ['transform'], reset: r => ({ ...r, transform: normalizePerspective({ ...PERSPECTIVE_DEFAULTS, ...r.transform, autoCrop: PERSPECTIVE_DEFAULTS.autoCrop }) }) },
   { id: 'stock', label: 'Look browser', category: 'Tools', fields: ['lookAmount'] },
   { id: 'wb-tools', label: 'White balance presets & picker', category: 'Tools', fields: [] },
   { id: 'curve', label: 'Tone curve', category: 'Tools', section: 'curve', recipeFields: ['curve'], fields: [] },
   { id: 'color', label: 'HSL mixer', category: 'Tools', section: 'color', recipeFields: ['color'], fields: hsl.map(d => d.id) },
   { id: 'grading', label: 'Colour wheels', category: 'Tools', section: 'grading', recipeFields: ['grading', 'shadows', 'saturation'], fields: [...grading.map(d => d.id), 'shadows', 'saturation'] },
-  { id: 'noise', label: 'Noise reduction', category: 'Tools', section: 'noise', recipeFields: ['noiseReduction', 'profiledDenoise'], fields: noise.map(d => d.id) },
-  { id: 'lens', label: 'Lens corrections', category: 'Tools', section: 'lens', recipeFields: ['lens'], fields: lens.map(d => d.id) },
+  { id: 'noise', label: 'Noise reduction', category: 'Tools', section: 'noise', recipeFields: ['noiseReduction', 'profiledDenoise', 'hotPixels'], fields: noise.map(d => d.id) },
+  { id: 'lens', label: 'Lens corrections', category: 'Tools', section: 'lens', recipeFields: ['lens', 'rawCa'], fields: lens.map(d => d.id) },
   { id: 'transform', label: 'Transform', category: 'Tools', section: 'transform', recipeFields: ['transform'], fields: transform.map(d => d.id) },
   { id: 'masks', label: 'Masks', category: 'Tools', section: 'masks', recipeFields: ['masks'], fields: [] },
   { id: 'detail-order', label: 'Detail processing order', category: 'Tools', fields: [] },
@@ -185,6 +187,7 @@ export function omittedWorkspaceControls(recipe: Recipe, ids: string[], context:
     if (block.id === 'lens') {
       const settings = { ...LENS_DEFAULTS, ...rest.lens };
       if (included.has('lens-tools')) return false;
+      if (rest.rawCa) return true;
       const represented = lens.filter(d => included.has(d.id));
       // An individual correction includes its own enable affordance, so that
       // switch is represented too; don't list the whole lens tool for it again.

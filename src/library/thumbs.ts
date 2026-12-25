@@ -1,4 +1,4 @@
-import { noiseEnabled } from '../film/noisereduction';
+import { decodeOf } from '../film/noisereduction';
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Thumbnails. Originals come from the Rust cache; developed versions are
 // rendered on the GPU from those originals, only for frames that are on screen.
@@ -29,16 +29,18 @@ export const DEVELOPED_BYTES = 64 * 2 ** 20;
 // Keep a bounded session cache so revisiting a photo does not decode it again.
 const decodedImages = new ImageLoadCache<HalfImage>(IMAGE_CACHE_BYTES, (img) => img.data.byteLength + (img.denoised?.byteLength ?? 0));
 
-export function loadCachedImage(path: string, maxEdge: number, noiseReduction = false): Promise<HalfImage> {
-  return decodedImages.get(`${path}\0noise:${noiseReduction}`, maxEdge, () => loadImage(path, maxEdge, noiseReduction));
+/** `decode` is `decodeOf`'s string: the AI model and hot pixel repair, null for a plain decode. */
+export function loadCachedImage(path: string, maxEdge: number, decode: string | null = null): Promise<HalfImage> {
+  return decodedImages.get(`${path}\0noise:${decode ?? ''}`, maxEdge, () => loadImage(path, maxEdge, decode));
 }
 
-/** Prepare only a bounded ordinary decode, never speculative noise-reduction work.
- * The decoded payload shares the existing 512 MiB cache and foreground requests. */
-export function prepareFullImage(path: string, width: number, height: number, maxEdge: number, ready?: (img: HalfImage) => void): () => void {
+/** Prepare only a bounded ordinary decode, never speculative noise-reduction work (`decode` is at
+ * most hot pixel repair, which costs little). The decoded payload shares the existing 512 MiB
+ * cache and foreground requests. */
+export function prepareFullImage(path: string, width: number, height: number, maxEdge: number, ready?: (img: HalfImage) => void, decode: string | null = null): () => void {
   const scale = Math.min(1, maxEdge / Math.max(width, height));
   if (Math.round(width * scale) * Math.round(height * scale) * 8 > IMAGE_CACHE_BYTES / 2) return () => {};
-  return decodedImages.prepare(`${path}\0noise:false`, maxEdge, () => loadImage(path, maxEdge, false), ready);
+  return decodedImages.prepare(`${path}\0noise:${decode ?? ''}`, maxEdge, () => loadImage(path, maxEdge, decode), ready);
 }
 
 interface Original { blob: Blob; url: string }
@@ -409,8 +411,8 @@ export function useThumb(path: string, recipe: Recipe | null, seed: number, visi
 // grain) are sized in the photo's pixels and were applied as if it were 512 px wide.
 const rawPreviews = new Map<string, HalfImage>();
 export async function sourceForPreview(eng: StillClient, path: string, blob: Blob, white: Xy | null, raw: boolean, recipe: Recipe | null = null): Promise<{ src: StillSource; w: number; h: number }> {
-  const noise = raw && noiseEnabled(recipe);
-  const cacheKey = `${path}|${noise}`;
+  const noise = raw ? decodeOf(recipe) : null;
+  const cacheKey = `${path}|${noise ?? ''}`;
   let img = rawPreviews.get(cacheKey);
   if (!img) {
     try {

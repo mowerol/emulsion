@@ -19,6 +19,12 @@ export interface CameraMetadata {
   /** The camera's own white balance presets as white points (src-tauri raw.rs `PresetWhites`): a
    * Fuji recipe's Daylight or Kelvin white balance uses them. Absent when the file has none. */
   presetWhites?: PresetWhites | null;
+  /** The sensor's CFA layout (src-tauri raw.rs `Sensor`); absent from older payloads. NoiseTamer's
+   * Bayer model needs `bayer`. */
+  sensor?: 'bayer' | 'xtrans' | 'other' | null;
+  /** Set when this image was decoded with colour fringe correction (src-tauri raw.rs `raw_ca`): whether it
+   * was corrected. False on other sensors, or with too little detail to measure. */
+  rawCa?: boolean | null;
 }
 export interface PresetWhites {
   daylight?: [number, number] | null;

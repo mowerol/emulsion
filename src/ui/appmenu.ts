@@ -6,7 +6,7 @@
 // key from text fields, so those keys are named in the item's label and the page handles them.
 import { CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu } from '@tauri-apps/api/menu';
 import {
-  isLibraryLoupe, setLibraryView, setLoupeFullscreen, shown as shownPhotos, activePhoto, addToTargetCollection, markPhotos, setCompare, setFoldJpegs, setStageColor, setView, sourcePhotos, STAGE_COLORS, targets, useApp, type Photo, type State,
+  isLibraryLoupe, setLibraryView, setLoupeFullscreen, shown as shownPhotos, activePhoto, addToTargetCollection, canCompareDevelop, developComparePhoto, markPhotos, setCompare, setFoldJpegs, setStageColor, setView, sourcePhotos, STAGE_COLORS, targets, toggleDevelopCompare, useApp, type Photo, type State,
 } from '../library/store';
 import { FLAGS, LABELS, labelTitle, type Flag } from '../library/marks';
 import { targetCollection, useCatalog } from '../library/catalog';
@@ -59,6 +59,7 @@ export function menuState(s: State, prefs: InterfacePreferences, workspace: Work
     'library-loupe': photo && !s.choosingImport && shownPhotos(s).length > 0,
     'loupe-fullscreen': photo && !s.choosingImport && shownPhotos(s).length > 0,
     'compare': developing, 'split': developing, 'clipping': developing,
+    'develop-compare': canCompareDevelop(s),
     'zoom-in': developing || isLibraryLoupe(s), 'zoom-out': developing || isLibraryLoupe(s), 'zoom-fit': developing || isLibraryLoupe(s), 'zoom-100': developing || isLibraryLoupe(s),
     'fold-jpegs': s.pairCount > 0,
     'auto-advance': free,
@@ -73,6 +74,7 @@ export function menuState(s: State, prefs: InterfacePreferences, workspace: Work
     'library-loupe': isLibraryLoupe(s),
     'loupe-fullscreen': isLibraryLoupe(s) && s.loupeFullscreen,
     'compare': s.compare,
+    'develop-compare': !!developComparePhoto(s),
     'clipping': s.clipping,
     'fold-jpegs': s.foldJpegs,
     'auto-advance': prefs.autoAdvance,
@@ -111,7 +113,7 @@ export function viewMenuAction(id: string, s: State = useApp.getState()): boolea
   }
   if (id === 'fold-jpegs') { setFoldJpegs(!s.foldJpegs); return true; }
   const { enabled } = menuState(s, usePrefs.getState(), useWorkspace.getState());
-  const photoAction = ['view-library', 'view-develop', 'library-grid', 'library-loupe', 'loupe-fullscreen', 'compare', 'split', 'clipping', 'zoom-in', 'zoom-out', 'zoom-fit', 'zoom-100'];
+  const photoAction = ['view-library', 'view-develop', 'library-grid', 'library-loupe', 'loupe-fullscreen', 'compare', 'develop-compare', 'split', 'clipping', 'zoom-in', 'zoom-out', 'zoom-fit', 'zoom-100'];
   if (!photoAction.includes(id)) return false;
   if (!enabled[id] || dialogOpen(s)) return true;
   if (id === 'view-library') setView('library');
@@ -120,6 +122,7 @@ export function viewMenuAction(id: string, s: State = useApp.getState()): boolea
   else if (id === 'library-loupe') setLibraryView('loupe');
   else if (id === 'loupe-fullscreen') setLoupeFullscreen(!s.loupeFullscreen);
   else if (id === 'compare') setCompare(!s.compare);
+  else if (id === 'develop-compare') toggleDevelopCompare();
   else if (id === 'clipping') useApp.setState({ clipping: !s.clipping });
   else if (!id.startsWith('zoom-') || firstOf(id, 'menu')) viewCommand(id as ViewCommand);
   return true;
@@ -250,6 +253,7 @@ export async function installAppMenu(run: (id: string) => void): Promise<() => v
     await sep(),
     await check('compare', 'Show Original (hold \\)'),
     await item('split', 'Before and After Split (Y)'),
+    await check('develop-compare', 'Compare Photos (Shift+C)'),
     await check('clipping', 'Show Clipping (J)'),
     await sep(),
     await item('zoom-in', 'Zoom In', 'CmdOrCtrl+='),

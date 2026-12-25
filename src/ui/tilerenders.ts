@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { useEffect, useRef, useState, type RefObject } from 'react';
-import { noiseEnabled } from '../film/noisereduction';
+import { decodeOf } from '../film/noisereduction';
 import { framePixels, resolveFrame } from '../film/crop';
 import { uneditedRecipe, type Recipe } from '../film/recipe';
 import type { Photo } from '../library/store';
@@ -90,7 +90,7 @@ export function useTileRenders({ photo, keys, recipeFor, baseKey, root, size }: 
     const timer = setTimeout(async () => {
       const eng = stillEngine();
       if (!eng) return;
-      const key = `${path}|${white}|noise:${noiseEnabled(recipe)}`;
+      const key = `${path}|${white}|noise:${decodeOf(recipe) ?? ''}`;
       if (decoded.current?.key !== key) {
         let orig;
         try { orig = await thumbs.original(path); } catch { return; }

@@ -1,5 +1,6 @@
-import { noiseEnabled } from '../film/noisereduction';
+import { decodeOf, noiseEnabled } from '../film/noisereduction';
 import { uneditedRecipe } from '../film/recipe';
+import { defaultNoiseRefused } from './cameradefaults';
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Export: decode, develop on the GPU at the asked size (in the still-render worker,
 // library/stillclient.ts, Remove crops included), encode and write in Rust.
@@ -113,9 +114,15 @@ export const stemOf = (name: string) => name.replace(/\.[^.]+$/, '') || name;
 export async function decodeFor(p: Photo, longEdge: number | null, maxTexture: number): Promise<[number, number, HalfImage]> {
   const crop = resolveFrame(p.recipe, p.cameraFrame ? rectFromTuple(p.cameraFrame.rect) : null);
   const decodeEdge = longEdge === null ? maxTexture : Math.min(maxTexture, Math.ceil(longEdge / Math.min(crop.w, crop.h)));
-  const noise = p.raw && noiseEnabled(p.recipe ?? uneditedRecipe(p));
   const hasRemove = p.recipe?.retouch.some(s => s.tool === 'remove' && s.opacity > 0);
-  let img = await loadImage(p.path, hasRemove ? maxTexture : decodeEdge, noise);
+  let noise = p.raw ? decodeOf(p.recipe ?? uneditedRecipe(p)) : null;
+  let img: HalfImage;
+  try { img = await loadImage(p.path, hasRemove ? maxTexture : decodeEdge, noise); } catch (error) {
+    // A camera default's model that isn't for this sensor is left out, as in Develop.
+    if (!defaultNoiseRefused(p, error)) throw error;
+    noise = decodeOf(uneditedRecipe(p));
+    img = await loadImage(p.path, hasRemove ? maxTexture : decodeEdge, noise);
+  }
   // Older catalog entries may not have scan metadata yet. Size again from the authoritative decode.
   const actual = resolveFrame(p.recipe, img.frame);
   const requiredEdge = longEdge === null ? maxTexture : Math.min(maxTexture, Math.ceil(longEdge / Math.min(actual.w, actual.h)));
