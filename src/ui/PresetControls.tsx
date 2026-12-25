@@ -9,7 +9,9 @@ import { PRESET_GROUPS, DEFAULT_PRESET_GROUPS, GROUP_LABEL, applyPreset, presetS
 import { defaultRecipe, uneditedRecipe, formatEv, type Recipe } from '../film/recipe';
 import { captureLook, lookName } from '../film/looks';
 import { SCANNER } from '../film/scanners';
-import { addPresetCollection, deletePreset, importPresetFiles, savePreset, togglePresetFavourite, usePresetPrefs, usePresets } from '../library/presets';
+import { defaultPresetFor, deletePresetAndDefaults, removeCameraDefault, setCameraDefault, useCameraDefaults, usesOfDefault } from '../library/cameradefaults';
+import { photoCamera } from '../library/cameras';
+import { addPresetCollection, importPresetFiles, savePreset, togglePresetFavourite, usePresetPrefs, usePresets } from '../library/presets';
 import { uuid } from '../library/userlooks';
 import { activePhoto, editRecipes, showToast, targets, undo, useApp, useActivePhotoFacts } from '../library/store';
 import { photoId } from '../library/copies';
@@ -69,6 +71,17 @@ export function PresetControls() {
   // The open sheet shows the photo's settings, so only then does an edit re-render the list.
   const live = useApp(s => sheet ? activePhoto(s) : null);
   const photo = live ?? facts;
+  // The camera a preset can be made the default of: the RAW shown's.
+  const camera = photo?.raw ? photoCamera(photo) : null;
+  const defaults = useCameraDefaults();
+  const cameraPreset = camera ? defaults.cameras.find(c => c.key === camera.key)?.preset ?? null : null;
+  /** What the RAW shown starts with, from its camera's own default or the one for all cameras. */
+  const shownDefault = photo ? defaultPresetFor(photo)?.id : undefined;
+  const toggleDefault = (p: Preset) => {
+    if (!camera) return;
+    if (cameraPreset === p.id) { removeCameraDefault(camera.key); showToast(`${p.name} is no longer the ${camera.name} default`); }
+    else { setCameraDefault(camera, p.id); showToast(`Unedited ${camera.name} RAWs now start with ${p.name}`); }
+  };
   const fail = (e: unknown) => showToast(String(e));
   const count = Math.max(1, selected);
 
@@ -173,12 +186,13 @@ export function PresetControls() {
         <summary><ChevronRight size={13} aria-hidden="true" />{title} <span>({list.length})</span></summary>
         {list.map(p => {
           const fav = prefs.favourites.includes(p.id);
+          const uses = usesOfDefault(p.id, defaults);
           return <div key={`${title}:${p.id}`}>
             <div className="preset-row">
               <button type="button" className="preset-row-apply" title={`Apply ${p.name} — ${presetScope(p)}`} onClick={() => apply(p)}
                 onMouseEnter={() => photo && setPreview({ name: p.name, apply: r => applyPreset(p, r) })}
                 onFocus={() => photo && setPreview({ name: p.name, apply: r => applyPreset(p, r) })} onBlur={() => setPreview(null)}>
-                <strong>{p.name}</strong><span className="preset-scope">{presetScopeShort(p)}</span>
+                <strong>{p.name}</strong><span className="preset-scope">{shownDefault === p.id && 'Camera default · '}{presetScopeShort(p)}</span>
               </button>
               <button type="button" className={`icon-btn${fav ? ' star-on' : ''}`} aria-pressed={fav} aria-label={`${fav ? 'Remove' : 'Add'} ${p.name} ${fav ? 'from' : 'to'} favourites`} onClick={() => togglePresetFavourite(p.id)}>
                 <Star size={14} fill={fav ? 'currentColor' : 'none'} aria-hidden="true" />
@@ -186,11 +200,15 @@ export function PresetControls() {
               <Menu label={`Manage ${p.name}`} icon={<Ellipsis size={14} aria-hidden="true" />}>{close => <>
                 <button type="button" role="menuitem" className="menu-item" disabled={!photo} onClick={() => { close(); setSheet({ id: p.id, name: p.name, groups: [...p.groups], collection: p.collection ?? '', mode: 'update', original: p }); }}>Update from this photo…</button>
                 <button type="button" role="menuitem" className="menu-item" onClick={() => { close(); setSheet({ id: p.id, name: p.name, groups: [...p.groups], collection: p.collection ?? '', mode: 'rename', original: p }); }}>Rename or move…</button>
+                {camera && <><div role="separator" className="menu-separator" />
+                  <button type="button" role="menuitemcheckbox" aria-checked={cameraPreset === p.id} className="menu-item" title={`What unedited ${camera.name} RAWs start with`} onClick={() => { close(); toggleDefault(p); }}>
+                    <span className="menu-check" aria-hidden="true">{cameraPreset === p.id ? '✓' : ''}</span>Default for {camera.name}</button>
+                  <div role="separator" className="menu-separator" /></>}
                 <button type="button" role="menuitem" className="menu-item" onClick={() => { close(); setDeleting(p.id); }}>Delete…</button>
               </>}</Menu>
             </div>
-            {deleting === p.id && <div className="preset-confirm">Delete {p.name}?
-              <button type="button" className="btn" onClick={() => void deletePreset(p.id).then(() => setDeleting(null)).catch(fail)}>Delete</button>
+            {deleting === p.id && <div className="preset-confirm"><span>Delete {p.name}?{uses.length > 0 && ` It is the default for ${uses.join(', ')}.`}</span>
+              <button type="button" className="btn" onClick={() => void deletePresetAndDefaults(p.id).then(() => setDeleting(null)).catch(fail)}>Delete</button>
               <button type="button" className="btn" onClick={() => setDeleting(null)}>Cancel</button>
             </div>}
           </div>;

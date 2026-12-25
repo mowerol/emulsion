@@ -358,15 +358,32 @@ export function defaultRecipe(stock: StockId = DEFAULT_STOCK, scanner: ScannerId
   };
 }
 
+/** What `uneditedRecipe` reads of a photo. */
+export interface UneditedPhoto {
+  raw: boolean;
+  capture?: { simulation?: string | null; camera?: string | null } | null;
+  camera?: { make: string; model: string } | null;
+}
+/** A RAW's recipe with the preset chosen for its camera, or null when there is none. */
+export type RawDefault = (photo: UneditedPhoto, builtin: () => Recipe) => Recipe | null;
+let rawDefault: RawDefault = () => null;
+/** The camera defaults (`library/cameradefaults.ts`) give their answer here, so every reader of
+ * `uneditedRecipe` follows them. */
+export const setRawDefault = (f: RawDefault) => { rawDefault = f; };
+
 /** What a photo without an edit develops with. A JPEG or other ordinary photo, which its camera or
  * app has already developed, opens as Neutral and so renders as it is. A RAW gets the default look
  * (Emulsion Standard), or, for a Fujifilm RAW, the look matching the film simulation it was shot
- * with (`simulationLook`; Oli, 2026-11-14). */
-export function uneditedRecipe(photo: { raw: boolean; capture?: { simulation?: string | null } | null }): Recipe {
+ * with (`simulationLook`; Oli, 2026-11-14). The preset chosen for its camera in Settings, if any,
+ * goes on top of that. */
+export function uneditedRecipe(photo: UneditedPhoto): Recipe {
   // Already sharpened by its camera or app, so no output sharpening either (Lightroom's JPEG default).
   if (!photo.raw) return { ...defaultRecipe('neutral'), ...kindDefaults(photo) };
-  const look = simulationLook(photo.capture?.simulation);
-  return look ? withLook(defaultRecipe(), 'emulsion-looks', look) : defaultRecipe();
+  const builtin = () => {
+    const look = simulationLook(photo.capture?.simulation);
+    return look ? withLook(defaultRecipe(), 'emulsion-looks', look) : defaultRecipe();
+  };
+  return rawDefault(photo, builtin) ?? builtin();
 }
 
 /**

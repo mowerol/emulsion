@@ -113,13 +113,14 @@ export const stemOf = (name: string) => name.replace(/\.[^.]+$/, '') || name;
 export async function decodeFor(p: Photo, longEdge: number | null, maxTexture: number): Promise<[number, number, HalfImage]> {
   const crop = resolveFrame(p.recipe, p.cameraFrame ? rectFromTuple(p.cameraFrame.rect) : null);
   const decodeEdge = longEdge === null ? maxTexture : Math.min(maxTexture, Math.ceil(longEdge / Math.min(crop.w, crop.h)));
+  const noise = p.raw && noiseEnabled(p.recipe ?? uneditedRecipe(p));
   const hasRemove = p.recipe?.retouch.some(s => s.tool === 'remove' && s.opacity > 0);
-  let img = await loadImage(p.path, hasRemove ? maxTexture : decodeEdge, p.raw && noiseEnabled(p.recipe));
+  let img = await loadImage(p.path, hasRemove ? maxTexture : decodeEdge, noise);
   // Older catalog entries may not have scan metadata yet. Size again from the authoritative decode.
   const actual = resolveFrame(p.recipe, img.frame);
   const requiredEdge = longEdge === null ? maxTexture : Math.min(maxTexture, Math.ceil(longEdge / Math.min(actual.w, actual.h)));
   if (!hasRemove && requiredEdge > decodeEdge && Math.max(img.width, img.height) < Math.max(img.fullWidth, img.fullHeight)) {
-    img = await loadImage(p.path, requiredEdge, p.raw && noiseEnabled(p.recipe));
+    img = await loadImage(p.path, requiredEdge, noise);
   }
   // The frame in the photo's full-resolution pixels, then scaled to what was decoded and asked for.
   const [fw, fh] = framePixels(resolveFrame(p.recipe, img.frame), img.fullWidth || img.width, img.fullHeight || img.height);
@@ -149,7 +150,7 @@ export async function exportPhotos(
   const develop = async (p: Photo): Promise<[Uint8Array | Uint16Array, number, number] | null> => {
     const [w, h, img] = await decodeFor(p, opts.longEdge, maxTexture);
     const [iw, ih] = [img.width, img.height];
-    // An unedited photo exports as it develops: a RAW with Emulsion Standard, a JPEG as Neutral.
+    // An unedited photo exports as it develops: a RAW with Emulsion Standard or its camera's default preset, a JPEG as Neutral.
     const recipe = p.recipe ?? uneditedRecipe(p);
     // At full AI strength export uses only the result: avoid retaining a second 102 MP GPU
     // source solely for Before/Split, which are not part of an export. Metadata stays intact.

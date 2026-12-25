@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Flag as FlagGlyph, FlagOff, Star } from 'lucide-react';
 import { photoId } from '../library/copies';
 import { useThumb } from '../library/thumbs';
+import { uneditedThumbRecipe, useCameraDefaultsVersion } from '../library/cameradefaults';
 import { lookName } from '../film/looks';
 import { STOCK } from '../film/stocks';
 import { markPhotos, type Photo } from '../library/store';
@@ -48,8 +49,12 @@ export function Segmented<T extends string | number>(props: {
   );
 }
 
-export function Thumb({ photo, visible, className, original = false }: { photo: Photo; visible: boolean; className?: string; original?: boolean }) {
-  const { url, failed } = useThumb(photo.path, original ? null : photo.recipe, photo.seed, visible, photo.white, photo.raw, photoId(photo), JSON.stringify([photo.size, photo.modified]), photo.cameraFrame);
+/** A frame's thumbnail as it is developed, or as its camera shot it with `original`. An unedited RAW
+ * shows its camera's default preset where one is chosen, unless `defaults` is off (photos not yet
+ * imported, which may still be on a card), and its camera's own preview otherwise. */
+export function Thumb({ photo, visible, className, original = false, defaults = true }: { photo: Photo; visible: boolean; className?: string; original?: boolean; defaults?: boolean }) {
+  useCameraDefaultsVersion();
+  const { url, failed } = useThumb(photo.path, original ? null : photo.recipe ?? (defaults ? uneditedThumbRecipe(photo) : null), photo.seed, visible, photo.white, photo.raw, photoId(photo), JSON.stringify([photo.size, photo.modified]), photo.cameraFrame);
   if (url) return <img className={className} src={url} alt="" draggable={false} decoding="async" />;
   return <div className={`${className ?? ''} thumb-empty`}>{failed ? 'Unreadable' : ''}</div>;
 }

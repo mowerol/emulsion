@@ -14,6 +14,8 @@ import { autoPreset, fillPreset } from './metapresets';
 import { folderImport, forgetFolderImport, importedPaths, importedRoots, rememberFolder, saveFolderImport, type FolderImport } from './folders';
 import { libraryEntries, membership as folderMembership, parentFolder, withinFolder } from './membership';
 import { defaultRecipe, uneditedRecipe, normalizeRecipe, type Recipe } from '../film/recipe';
+// Loaded with the store so `uneditedRecipe` knows the camera defaults wherever photos are developed.
+import './cameradefaults';
 import { applyCopiedSettings, DEFAULT_COPY_GROUPS, normalizeCopyGroups, type CopiedSettings, type CopyGroup } from '../film/copysettings';
 import { cameraFrame, resolveFrame, savedCrop, type CameraFrame, type Rect, type Crop } from '../film/crop';
 import { NO_FILTER, isFiltering, normalizeFilter, passes, rangeWithin, shownIndices, stepWithin, type Filter } from './filter';
@@ -1419,18 +1421,19 @@ export function editRecipes(paths: string[], change: (r: Recipe | null, p: Photo
   }
   const wanted = new Set(paths);
   const changes: Change[] = [];
+  let name = label;
   const photos = get().photos.map((p) => {
     if (!wanted.has(photoId(p))) return p;
     const changed = changeFrom(change, p);
     const recipe = changed ? captureLook(changed) : null;
     if (recipe === p.recipe) return p;
+    // Named against what the photo developed with, so a camera default's own settings don't count.
+    if (!changes.length) name ??= describe(p.recipe ?? captureLook(uneditedRecipe(p)), recipe);
     changes.push({ path: photoId(p), before: p.recipe, after: recipe });
     return { ...p, recipe };
   });
   if (changes.length) {
-    const first = changes[0] as { before: Recipe | null; after: Recipe | null };
-    const name = label ?? describe(first.before, first.after);
-    history.record(changes.length > 1 && !label ? `${name} on ${changes.length} photos` : name, changes, performance.now(), grouping?.key, grouping?.continuous);
+    history.record(changes.length > 1 && !label ? `${name} on ${changes.length} photos` : name!, changes, performance.now(), grouping?.key, grouping?.continuous);
   }
   set({ photos, ...historyState() });
   // Resets and edits of several photos at once are kept in the sidecars' history.
