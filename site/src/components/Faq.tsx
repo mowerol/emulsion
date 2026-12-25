@@ -6,11 +6,15 @@ type Faq = { q: string; a: ReactNode; id?: string };
 const faqs: Faq[] = [
   {
     q: 'Was it vibe coded?',
-    a: 'AI coding tools did a lot of the typing, and they’re why one person can build an editor this size. The judgement isn’t generated, though. Emulsion is made by a product designer and software engineer with more than ten years of building software, who decides how it looks, how it works and which proven algorithms go into it. Those algorithms are ported from darktable and RawTherapee rather than invented, and each one is credited down to the upstream commit it came from in NOTICE.md. Every processing step has a tested reference, the GPU version is checked against it, and about 1,100 automated tests run before each release. The source is open for anyone to read.',
+    a: 'AI coding tools did a lot of the typing, and they’re why one person can build an editor this size. The judgement isn’t generated, though. Emulsion is made by a product designer and software engineer with more than ten years of building software, who decides how it looks, how it works and which proven algorithms go into it. Most of those algorithms are ported from darktable and RawTherapee rather than invented, and each one is credited down to the upstream commit it came from in NOTICE.md. Every processing step has a tested reference, the GPU version is checked against it, and about 1,600 automated tests run before each release. Emulsion’s source is open for anyone to read.',
   },
   {
     q: 'Is it really free?',
     a: 'Yes. Emulsion is licensed under GPLv3 or later. There’s no paid tier, no trial and no account to create.',
+  },
+  {
+    q: 'Is all of it open source?',
+    a: 'Emulsion is, all of it. NoiseTamer, one of its two AI noise reduction models, is a separate program that you can choose to download. It’s free for any use, commercial work included, but its source isn’t published. The other model, RawNIND, is open, and Emulsion works fully without NoiseTamer.',
   },
   {
     q: 'Which computers does it run on?',
@@ -47,7 +51,7 @@ const faqs: Faq[] = [
   },
   {
     q: 'What’s missing in the beta?',
-    a: 'RAW highlight recovery, export in colour spaces other than sRGB, and AVIF and HEIF files. RAWs from different cameras can also come out at slightly different brightness with the same look; that’s being worked on.',
+    a: 'RAW highlight recovery, export in colour spaces other than sRGB, and AVIF and HEIF files. RAWs from different cameras can also come out at slightly different brightness with the same look; that’s being worked on. NoiseTamer can leave faint blotches in very dark areas at very high ISO.',
   },
   {
     q: 'How is it related to darktable and RawTherapee?',
@@ -87,7 +91,6 @@ export default function Faq() {
     <section id="faq" className="wrap sec">
       <div className="faq-grid">
         <div data-reveal>
-          <p className="eyebrow">FAQ</p>
           <h2 className="h2">Fair questions.</h2>
         </div>
         <div data-reveal className="faq-list">

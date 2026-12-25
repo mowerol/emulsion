@@ -6,6 +6,7 @@ export default function BuiltOn() {
         <span className="built-on-names">
           <span className="built-on-name">darktable</span>
           <span className="built-on-name">RawTherapee</span>
+          <span className="built-on-name">spektrafilm</span>
           <span className="built-on-name">LibRaw</span>
         </span>
         <a href="#foundations" className="quiet-link">What comes from where →</a>

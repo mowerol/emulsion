@@ -9,9 +9,10 @@ export default function Nav() {
         </a>
         <div className="nav-links">
           <a href="#looks">Looks</a>
-          <a href="#foundations">Foundations</a>
-          <a href="#features">Features</a>
+          <a href="#film">Film</a>
+          <a href="#denoise">Denoise</a>
           <a href="#library">Library</a>
+          <a href="#foundations">Foundations</a>
           <a href="#faq">FAQ</a>
         </div>
         <a href={site.downloadUrl} className="btn btn-light btn-sm">Download</a>
