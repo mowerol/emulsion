@@ -87,6 +87,8 @@ export interface Recipe {
   sharpen: number;
   sharpenRadius: number;
   sharpenMasking: number;
+  /** Masking's model (engine/usm.ts): absent on edits saved before 2 keeps RawTherapee's contrast mask. */
+  sharpenVersion?: 2;
   vibrance: number;
   saturation: number;
   halation: number;
@@ -202,7 +204,7 @@ export function normalizeColor(input: unknown): ColorAdjust | null {
   });
 }
 
-export type SliderKey = Exclude<keyof Recipe, 'filmVersion' | 'scanSharpening' | 'filmEdges' | 'filmSoftness' | 'grainType' | 'grainSeed' | 'toneVersions' | 'halationVersion' | 'glowVersion' | 'glowFilter' | 'noiseReduction' | 'profiledDenoise' | 'v' | 'lookEnabled' | 'stock' | 'pack' | 'lookBlend' | 'push' | 'scanner' | 'scannerFromLook' | 'curve' | 'wb' | 'crop' | 'color' | 'grading' | 'lens' | 'transform' | 'masks' | 'retouch' | 'retouchScales' | 'lookSnapshot'>;
+export type SliderKey = Exclude<keyof Recipe, 'filmVersion' | 'scanSharpening' | 'filmEdges' | 'filmSoftness' | 'grainType' | 'grainSeed' | 'toneVersions' | 'halationVersion' | 'glowVersion' | 'glowFilter' | 'sharpenVersion' | 'noiseReduction' | 'profiledDenoise' | 'v' | 'lookEnabled' | 'stock' | 'pack' | 'lookBlend' | 'push' | 'scanner' | 'scannerFromLook' | 'curve' | 'wb' | 'crop' | 'color' | 'grading' | 'lens' | 'transform' | 'masks' | 'retouch' | 'retouchScales' | 'lookSnapshot'>;
 
 export interface SliderDef {
   key: SliderKey;
@@ -230,6 +232,10 @@ const MINUS = '−';
 export const formatSigned = (v: number) => (v > 0 ? `+${v}` : v < 0 ? `${MINUS}${Math.abs(v)}` : '0');
 export const formatEv = (v: number) => `${v > 0 ? '+' : v < 0 ? MINUS : ''}${Math.abs(v).toFixed(2)} EV`;
 
+/** Masking on new edits, and on edits saved before sharpenVersion 2 (RawTherapee's default). */
+const DEFAULT_MASKING = 4;
+const LEGACY_MASKING = 10;
+
 export const SLIDERS: SliderDef[] = [
   { key: 'lookAmount', label: 'Amount', group: 'look', min: 0, max: 100, step: 1, default: 100, hint: 'How strongly the look applies: 0 is Neutral, 100 the full look.', format: (v) => `${v}%` },
   { key: 'exposure', label: 'Exposure', group: 'adjust', min: -5, max: 5, step: 0.05, format: formatEv },
@@ -247,7 +253,7 @@ export const SLIDERS: SliderDef[] = [
   { key: 'dehazeDistance', label: 'Distance', group: 'detail', min: 0, max: 100, step: 1, default: 20, format: (v) => `${v}%`, hint: 'The maximum distance over which haze is removed.' },
   { key: 'sharpen', label: 'Sharpening', group: 'detail', min: 0, max: 100, step: 1, default: 20, hint: 'RawTherapee\'s unsharp mask; 20 is its default amount. Shows best at 100% zoom.' },
   { key: 'sharpenRadius', label: 'Radius', group: 'detail', min: 0.3, max: 3, step: 0.05, default: 0.5, format: (v) => `${v.toFixed(2)} px` },
-  { key: 'sharpenMasking', label: 'Masking', group: 'detail', min: 0, max: 100, step: 1, default: 10 },
+  { key: 'sharpenMasking', label: 'Masking', group: 'detail', min: 0, max: 100, step: 1, default: DEFAULT_MASKING },
   { key: 'captureSharpening', label: 'Capture', group: 'detail', min: 0, max: 100, step: 1, default: 100, hint: 'Undoes the lens and sensor blur of RAW files, at the pixel level. 100 is RawTherapee\'s default.' },
   { key: 'halation', label: 'Halation', group: 'optics', min: 0, max: 100, step: 1, stockKey: 'halation' },
   { key: 'halationSize', label: 'Halation size', group: 'optics', min: 20, max: 400, step: 1, default: 100, format: v => `${v}%`, hint: 'How far the warm halo spreads around bright areas.' },
@@ -322,7 +328,8 @@ export function defaultRecipe(stock: StockId = DEFAULT_STOCK, scanner: ScannerId
     captureSharpening: 100,
     sharpen: 20,
     sharpenRadius: 0.5,
-    sharpenMasking: 10,
+    sharpenMasking: DEFAULT_MASKING,
+    sharpenVersion: 2,
     vibrance: 0,
     saturation: 0,
     halation: s.halation,
@@ -403,7 +410,7 @@ const SECTION_FIELDS: Record<SectionId, (keyof Recipe)[]> = {
   'refine-optics': ['halationVersion', 'glowVersion', 'glowFilter', 'filmEdges', 'filmSoftness', ...SLIDERS.filter(d => d.group === 'optics').map(d => d.key)],
   'colour-basics': ['vibrance', 'saturation'],
   tone: SLIDERS.filter(d => d.group === 'adjust' && d.key !== 'vibrance' && d.key !== 'saturation').map(d => d.key),
-  detail: SLIDERS.filter((d) => d.group === 'detail').map((d) => d.key),
+  detail: ['sharpenVersion', ...SLIDERS.filter((d) => d.group === 'detail').map((d) => d.key)],
   noise: ['noiseReduction', 'profiledDenoise'],
   optics: ['halationVersion', 'glowVersion', 'glowFilter', 'filmEdges', 'filmSoftness', ...SLIDERS.filter((d) => d.group === 'optics').map((d) => d.key)],
   grain: ['grainType', 'grainSeed', ...SLIDERS.filter((d) => d.group === 'grain').map((d) => d.key)],
@@ -487,6 +494,11 @@ export function normalizeRecipe(input: unknown): Recipe | null {
   // Only active old effects need the legacy renderer. New adjustments start with the new model.
   out.halationVersion = out.halation === 0 ? 3 : o.halationVersion === 2 || o.halationVersion === 3 ? o.halationVersion : undefined;
   out.glowVersion = o.glowVersion === 2 || out.glow === 0 ? 2 : undefined;
+  if (o.sharpenVersion !== 2) {
+    out.sharpenVersion = undefined;
+    if (typeof o.sharpenMasking !== 'number' || !Number.isFinite(o.sharpenMasking)) out.sharpenMasking = LEGACY_MASKING;
+    if (out.sharpen === 0) Object.assign(out, currentMasking(out));
+  }
   // Sidecars from before it existed have no field: off, so they render as they did.
   out.profiledDenoise = normalizeProfiledDenoise(o.profiledDenoise);
   if (typeof o.scannerFromLook === 'boolean') out.scannerFromLook = o.scannerFromLook;
@@ -512,6 +524,12 @@ export function withGlowFilter(recipe: Recipe, filter: GlowFilter): Recipe {
   return out;
 }
 
+/** Sharpening on today's mask. An untouched Masking moves to today's default, which masks about as Capture One's does. */
+const currentMasking = (r: Recipe): Pick<Recipe, 'sharpenMasking' | 'sharpenVersion'> => ({
+  sharpenVersion: 2,
+  sharpenMasking: r.sharpenVersion !== 2 && r.sharpenMasking === LEGACY_MASKING ? DEFAULT_MASKING : r.sharpenMasking,
+});
+
 /** Keep an active legacy effect until it is cleared, or its new size control is used. */
 export function withSlider(recipe: Recipe, key: SliderKey, value: number): Recipe {
   const out = { ...recipe, [key]: value };
@@ -520,6 +538,7 @@ export function withSlider(recipe: Recipe, key: SliderKey, value: number): Recip
   if (tone && (recipe[tone] === 0 || value === 0)) out.toneVersions = { ...recipe.toneVersions, [tone]: CURRENT_TONE[tone] };
   if (key === 'halationSize' || key === 'halation' && (recipe.halation === 0 || value === 0)) out.halationVersion = 3;
   if (key === 'glowSize' || key === 'glow' && (recipe.glow === 0 || value === 0)) out.glowVersion = 2;
+  if (key === 'sharpen' && (recipe.sharpen === 0 || value === 0)) Object.assign(out, currentMasking(recipe));
   if (key === 'filmStructure') { delete out.filmEdges; delete out.filmSoftness; }
   return out;
 }

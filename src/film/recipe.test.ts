@@ -257,10 +257,30 @@ describe('crop in recipes', () => {
     expect(r.captureSharpening).toBe(60);
     expect(r.sharpen).toBe(0);
     expect(r.sharpenRadius).toBe(0.5);
-    expect(r.sharpenMasking).toBe(10);
+    expect(r.sharpenMasking).toBe(4);
     expect(normalizeRecipe({ captureSharpening: 30, sharpening: 60 })!.captureSharpening).toBe(30);
     expect(normalizeRecipe({ stock: 'neutral' })!.captureSharpening).toBe(0);
     expect(resetSection({ ...r, sharpen: 40, sharpenRadius: 1.2, clarity: 20 }, 'detail')).toEqual({ ...r, captureSharpening: 100, sharpen: 20 });
+  });
+
+  it('keeps the old mask on edits sharpened before sharpenVersion 2, until sharpening is cleared', () => {
+    const old = normalizeRecipe({ stock: 'neutral', sharpen: 30, sharpenMasking: 10 })!;
+    expect(old.sharpenVersion).toBeUndefined();
+    expect(old.sharpenMasking).toBe(10);
+    expect(normalizeRecipe({ stock: 'neutral', sharpen: 30 })!.sharpenMasking).toBe(10);
+    expect(normalizeRecipe(JSON.parse(JSON.stringify(old)))).toEqual(old);
+    expect(withSlider(old, 'sharpenMasking', 40).sharpenVersion).toBeUndefined();
+    expect(withSlider(old, 'sharpen', 50).sharpenVersion).toBeUndefined();
+    // Cleared: today's mask, with an untouched Masking at today's default and a chosen one kept.
+    expect(withSlider(old, 'sharpen', 0)).toMatchObject({ sharpenVersion: 2, sharpenMasking: 4 });
+    expect(withSlider({ ...old, sharpenMasking: 35 }, 'sharpen', 0)).toMatchObject({ sharpenVersion: 2, sharpenMasking: 35 });
+    expect(normalizeRecipe({ stock: 'neutral', sharpen: 0, sharpenMasking: 10 })).toMatchObject({ sharpenVersion: 2, sharpenMasking: 4 });
+    expect(resetSection(old, 'detail')).toMatchObject({ sharpenVersion: 2, sharpenMasking: 4 });
+    // A Masking of 10 chosen on today's mask stays 10.
+    const now = normalizeRecipe({ ...defaultRecipe(), sharpenMasking: 10 })!;
+    expect(now).toMatchObject({ sharpenVersion: 2, sharpenMasking: 10 });
+    expect(withSlider(now, 'sharpen', 0).sharpenMasking).toBe(10);
+    expect(COPY_GROUPS.Sharpening).toContain('sharpenVersion');
   });
 
   it('sharpens new edits with RawTherapee\'s defaults: capture at 20 iterations, unsharp mask amount 200', () => {
