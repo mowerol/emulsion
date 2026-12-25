@@ -5,7 +5,6 @@ export default function MakersNote() {
   return (
     <section aria-label="From the maker" className="wrap sec">
       <div className="note">
-        <p data-reveal className="eyebrow">From the maker</p>
         <h2 data-reveal className="h2" style={{ maxWidth: '16ch' }}>
           No subscription game.
         </h2>
@@ -16,7 +15,7 @@ export default function MakersNote() {
           </p>
           <p>
             I don’t want to play the subscription game anymore, and I don’t think anyone else should have to. So there’s
-            no account, no trial and no paid tier, and your photos and edits stay on your Mac. The source is open, so you
+            no account, no trial and no paid tier, and your photos and edits stay on your Mac. Emulsion’s source is open, so you
             can see exactly how it works and what it builds on.
           </p>
           <p>

@@ -5,6 +5,8 @@ import BuiltOn from './components/BuiltOn.tsx';
 import WhyEmulsion from './components/WhyEmulsion.tsx';
 import Foundations from './components/Foundations.tsx';
 import Looks from './components/Looks.tsx';
+import Film from './components/Film.tsx';
+import Noise from './components/Noise.tsx';
 import LocalAI from './components/LocalAI.tsx';
 import Library from './components/Library.tsx';
 import MakersNote from './components/MakersNote.tsx';
@@ -22,9 +24,11 @@ export default function App() {
         <BuiltOn />
         <WhyEmulsion />
         <Looks />
-        <Foundations />
+        <Film />
+        <Noise />
         <LocalAI />
         <Library />
+        <Foundations />
         <MakersNote />
         <Download />
         <Faq />

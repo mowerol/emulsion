@@ -1,8 +1,7 @@
 // Links, labels and media for the landing page.
 export const site = {
   githubUrl: 'https://github.com/mowerol/emulsion',
-  // The releases page until there is a published release; then /releases/latest.
-  downloadUrl: 'https://github.com/mowerol/emulsion/releases',
+  downloadUrl: 'https://github.com/mowerol/emulsion/releases/latest',
   downloadLabel: 'Download for macOS',
 
   heroVideo: {
@@ -22,9 +21,9 @@ export const site = {
     poster: 'assets/masks-poster.webp',
   },
 
-  // The Noise reduction card's before/after slider: the same square crop (1700 px of the original, scaled to 1200) of an
-  // ISO 12800 OM-3 file (PA191727) with noise reduction off and on (WebP, q85, in public/assets).
-  // Leave either empty to show the placeholder.
+  // The noise section's before/after slider: the same 1800 x 1125 px of an ISO 12800 OM-3 file (PA191727) at full size,
+  // through Emulsion 0.4.0 at Exposure +0.55: all noise reduction off, and NoiseTamer v1 as an OM-3 photo
+  // starts with it (Amount 100, Strand detail 1). WebP, q80, in public/assets.
   noiseCompare: {
     before: 'assets/nr-before.webp',
     after: 'assets/nr-after.webp',

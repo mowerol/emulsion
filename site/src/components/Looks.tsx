@@ -22,14 +22,12 @@ export default function Looks() {
     <section id="looks" className="wrap sec">
       <div className="section-head">
         <div>
-          <p data-reveal className="eyebrow">Looks</p>
           <h2 data-reveal className="h2" style={{ maxWidth: '13ch' }}>
             Start from a look. Make it yours.
           </h2>
         </div>
         <p data-reveal className="section-aside">
-          Start with your RAW, add a film look or Fujifilm recipe, and keep editing. Choose a look in one click,
-          set how much of it you want, and refine exposure, colour and detail on top.
+          Choose a look in one click, set how much of it you want, then refine exposure, colour and detail on top.
         </p>
       </div>
 
@@ -82,37 +80,14 @@ export default function Looks() {
       </div>
 
       <div className="feature-grid">
-        <article data-reveal className="card feature feature-pad">
-          <h3 className="h3 h3-sm">Build your own</h3>
-          <p className="body body-sm">
-            Combine colour and tone settings, on a LUT of your own if you like, and preview the look across a set of test
-            photos before you save it.
-          </p>
-        </article>
-
-        <article data-reveal data-delay="60" className="card feature feature-pad">
-          <h3 className="h3 h3-sm">Film LUT packs</h3>
-          <p className="body body-sm">
-            Film emulations by João Almeida (t3mujinpack) and Pat David come bundled, beside the Emulsion collection.
-          </p>
-        </article>
-
-        <article data-reveal data-delay="120" className="card feature feature-pad">
-          <h3 className="h3 h3-sm">Halation, glow and grain</h3>
-          <p className="body body-sm">
-            Spektrafilm’s halation and glow and darktable’s film grain, for the parts of film a colour grade can’t reach.
-            Each starts at zero.
-          </p>
-        </article>
-
         {/* One X-T30 II RAW: the camera's JPEG (FUJIFILM X RAW STUDIO) beside Emulsion's Classic Chrome,
             from the comparisons page's images (made with the private look tools at tools/lookfit). */}
         <article data-reveal className="card feature fuji-card">
           <div className="feature-text">
             <h3 className="h3 h3-sm">Fujifilm recipes, developed from RAW</h3>
             <p className="body body-sm" style={{ maxWidth: '46ch' }}>
-              Apply a Fuji X Weekly or community recipe to your RAW, then keep editing exposure, colour and detail.
-              Recreate a favourite recipe or build your own in the Fuji recipe editor, and save it to your library.
+              Choose from 88 Fuji X Weekly recipes, in colour and black and white, or build your own in the Fuji recipe
+              editor and save it to your library. Then keep editing exposure, colour and detail.
             </p>
             <p className="body body-sm" style={{ maxWidth: '46ch' }}>
               Film simulations from Classic Chrome to Acros are included too. A Fujifilm RAW opens on the simulation
@@ -130,6 +105,22 @@ export default function Looks() {
             />
           </div>
         </article>
+      </div>
+
+      <div className="notes notes-2">
+        <div>
+          <h3 className="h3 h3-sm">Build your own</h3>
+          <p className="body body-sm">
+            Combine colour and tone settings, on a LUT of your own if you like, and preview the look across a set of test
+            photos before you save it.
+          </p>
+        </div>
+        <div>
+          <h3 className="h3 h3-sm">Film LUT packs</h3>
+          <p className="body body-sm">
+            Film emulations by João Almeida (t3mujinpack) and Pat David come bundled, beside the Emulsion collection.
+          </p>
+        </div>
       </div>
 
       <p className="look-note">

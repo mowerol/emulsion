@@ -21,7 +21,7 @@ export default function Hero() {
           <a href={site.downloadUrl} className="btn btn-accent">{site.downloadLabel}</a>
           <a href={site.githubUrl} className="btn btn-outline">View on GitHub</a>
         </div>
-        <p data-reveal data-delay="320" className="hero-note">Free for everyone. Forever.</p>
+        <p data-reveal data-delay="320" className="hero-note">Beta for Macs with Apple silicon (M1 or later).</p>
       </div>
 
       <div className="wrap wrap-wide hero-media">

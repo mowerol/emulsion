@@ -12,6 +12,8 @@ const sources = [
       'Colour equalizer',
       'Haze removal',
       'Profiled and AI noise reduction',
+      'Bayer demosaicing',
+      'Colour fringe and hot pixel repair',
       'Lens correction',
       'Masks and AI object selection',
       'Retouching',
@@ -21,13 +23,13 @@ const sources = [
   {
     name: 'RawTherapee',
     role: 'Detail and geometry',
-    items: ['Richardson–Lucy capture sharpening', 'Sharpening', 'Vignette', 'Automatic perspective correction'],
+    items: ['Richardson–Lucy capture sharpening', 'Sharpening', 'Blacks', 'Vignette', 'Automatic perspective correction'],
     note: 'Perspective correction also has roots in darktable.',
   },
   {
-    name: 'Spektrafilm',
-    role: 'Film optics',
-    items: ['Halation and glow'],
+    name: 'spektrafilm',
+    role: 'Film stocks and optics',
+    items: ['Spectral Film stocks', 'Film structure', 'Halation and glow', 'Scanner sharpening'],
     note: 'Ported through darktable’s implementation.',
   },
   {
@@ -41,12 +43,11 @@ export default function Foundations() {
   return (
     <section id="foundations" className="band">
       <div className="wrap band-inner">
-        <p data-reveal className="eyebrow">Foundations</p>
         <h2 data-reveal className="h2 h2-xl" style={{ maxWidth: '15ch' }}>
           Built on serious photographic foundations.
         </h2>
         <p data-reveal className="lede" style={{ maxWidth: '46ch' }}>
-          Emulsion combines image-processing algorithms adapted from darktable, RawTherapee, and Spektrafilm with RAW
+          Emulsion combines image-processing algorithms adapted from darktable, RawTherapee and spektrafilm with RAW
           decoding through LibRaw, in a purpose-built GPU editing pipeline.
         </p>
 
@@ -71,7 +72,8 @@ export default function Foundations() {
 
         <div data-reveal className="source-foot">
           <a href={site.githubUrl} className="btn btn-outline btn-md">Read the source and NOTICE →</a>
-          <span className="muted">Emulsion is licensed GPLv3+, the same spirit as the projects it builds on.</span>
+          <span className="muted">Emulsion is GPLv3+, in the spirit of the projects it builds on. NoiseTamer, an optional download, is
+            free to use but its source isn’t published.</span>
         </div>
       </div>
     </section>
