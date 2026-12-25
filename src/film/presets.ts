@@ -10,7 +10,7 @@ export const PRESET_GROUPS = {
   Curve: ['curve'],
   Colour: ['vibrance', 'saturation', 'color'],
   'Colour Grading': ['grading'],
-  Detail: ['noiseReduction', 'profiledDenoise', 'texture', 'clarity', 'dehaze', 'dehazeDistance', 'captureSharpening', 'sharpen', 'sharpenRadius', 'sharpenMasking'],
+  Detail: ['noiseReduction', 'profiledDenoise', 'texture', 'clarity', 'dehaze', 'dehazeDistance', 'captureSharpening', 'sharpen', 'sharpenRadius', 'sharpenMasking', 'sharpenVersion'],
   Effects: ['halation', 'halationSize', 'halationVersion', 'glow', 'glowSize', 'glowVersion', 'glowFilter', 'filmStructure', 'filmEdges', 'filmSoftness', 'vignette'],
   Grain: ['push', 'grainType', 'grain', 'grainIso', 'grainMidtones', 'grainSoftness'],
   'Film options': ['scanner', 'scannerFromLook'],

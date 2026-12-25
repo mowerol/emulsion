@@ -51,7 +51,7 @@ the source headers and [NOTICE.md](../NOTICE.md).
 | Emulsion feature | Upstream contribution | Implementation in Emulsion |
 | --- | --- | --- |
 | RAW capture sharpening | Richardson–Lucy deconvolution, automatic radius, clipping protection, contrast masking and stopping logic | [capture.ts](../src/engine/capture.ts), [capture.rs](../src-tauri/src/capture.rs) |
-| Finishing sharpening | Unsharp mask, threshold response and contrast masking | [usm.ts](../src/engine/usm.ts) |
+| Finishing sharpening | Unsharp mask, threshold response and contrast masking (RawTherapee); Masking's soft threshold (darktable) | [usm.ts](../src/engine/usm.ts) |
 | Vignette | Post-crop vignetting in linear light, fitted to the crop | [vignette.ts](../src/engine/vignette.ts) |
 | Automatic perspective correction | Line detection, rejection and camera-model fitting, incorporating darktable's perspective implementation | [vendor/rawtherapee-perspective](../src-tauri/vendor/rawtherapee-perspective/), [perspective.ts](../src/engine/perspective.ts) |
 | Retouch colour conversions | Two Rec.2020 ↔ D50 XYZ matrices retained after the DCP port was removed | [retouch.ts](../src/engine/retouch.ts) |

@@ -29,7 +29,7 @@ export const COPY_GROUPS = {
   Clarity: ['clarity'],
   Dehaze: ['dehaze', 'dehazeDistance'],
   'Capture sharpening': ['captureSharpening'],
-  Sharpening: ['sharpen', 'sharpenRadius', 'sharpenMasking'],
+  Sharpening: ['sharpen', 'sharpenRadius', 'sharpenMasking', 'sharpenVersion'],
   'Noise reduction': ['noiseReduction', 'profiledDenoise'],
   'Lens corrections': ['lens'],
   Crop: ['crop'],

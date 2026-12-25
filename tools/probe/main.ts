@@ -871,6 +871,10 @@ function probeUsm(eng: Engine) {
     ['wide', usmParams(60, 1.6, 30), 1],
     ['unmasked', usmParams(40, 0.8, 0), 1],
     ['preview', usmParams(40, 1.2, 10), 0.5],
+    ['near default', usmParams(20, 0.5, 4, 2), 1],
+    ['near wide', usmParams(60, 1.6, 30, 2), 1],
+    ['near unmasked', usmParams(40, 0.8, 0, 2), 1],
+    ['near preview', usmParams(40, 1.2, 10, 2), 0.5],
   ] as const) {
     const got = eng.probeUsm(Float32Array.from(plane.data), w, h, p, scale);
     const ref = unsharpMask(plane, p, scale);

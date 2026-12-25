@@ -3,6 +3,9 @@
 // Ported from RawTherapee rtengine/ipsharpen.cc (ImProcFunctions::sharpening, unsharp mask),
 // rtengine/params/threshold.h and rtengine/rt_algo.cc (buildBlendMask) at commit
 // b2ee504c47e5e6d5e054395aa12bf1fe43bd1c3c. Translated from C++ to GLSL; borders clamp.
+// Modes 3 and 4: darktable's sharpen threshold (src/iop/sharpen.c at commit
+// 45980b69bf45617097508ffc25bb575b0199b0e1, Copyright (C) 2009-2026 darktable developers) over a
+// neighbourhood (Kowalski, Siedenburg and Doerfler 2013); usm.ts says why.
 // Mirrors unsharpMask() in src/engine/usm.ts.
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
@@ -11,6 +14,9 @@
 //  0 from uIn.r = L: writes L, the raw contrast mask, and L blurred along x by uG
 //  1 from mode 0: writes L, the mask blurred along x by 2 px (uM), and L blurred along y by uG
 //  2 from mode 1: the mask blurred along y, then .r the change in lightness (0 to 1 scale), .g the mask
+// With the neighbourhood threshold (uNear) two steps follow 0 and 1 instead of mode 2:
+//  3 from mode 1: writes L minus its blur, and that difference squared (in L*) blurred along x by uM
+//  4 from mode 3: the square blurred along y and thresholded, then the output of mode 2
 precision highp float;
 precision highp int;
 in vec2 vUv;
@@ -20,6 +26,8 @@ uniform int uMode;
 uniform sampler2D uIn;
 // RawTherapee's contrast threshold / 100; 0 sharpens everywhere.
 uniform float uThreshold;
+// The neighbourhood threshold in L*.
+uniform float uNear;
 // RawTherapee's amount / 100.
 uniform float uAmount;
 // The lightness blur (RawTherapee's gaussianBlur for the radius) and the mask's 2 px blur, 1D.
@@ -73,6 +81,20 @@ void main() {
     float s = 0.0;
     for (int j = -uGHalf; j <= uGHalf; j++) s += uG[j + uGHalf] * at(p + ivec2(0, j)).b;
     outColor = vec4(here.r, m, s, 1.0);
+  } else if (uMode == 3) {
+    float s = 0.0;
+    for (int i = -uMHalf; i <= uMHalf; i++) {
+      vec4 v = at(p + ivec2(i, 0));
+      float d = (v.r - v.b) * 100.0;
+      s += uM[i + uMHalf] * d * d;
+    }
+    outColor = vec4(here.r - here.b, s, 0.0, 1.0);
+  } else if (uMode == 4) {
+    float s = 0.0;
+    for (int j = -uMHalf; j <= uMHalf; j++) s += uM[j + uMHalf] * at(p + ivec2(0, j)).g;
+    float mask = s > 0.0 ? max(1.0 - uNear / sqrt(s), 0.0) : 0.0;
+    float diff = here.r * L_SCALE;
+    outColor = vec4(mask * thresholdMultiply(min(abs(diff), 2000.0), uAmount * diff) / L_SCALE, mask, 0.0, 1.0);
   } else {
     float mask = 0.0;
     for (int j = -uMHalf; j <= uMHalf; j++) mask += uM[j + uMHalf] * at(p + ivec2(0, j)).g;

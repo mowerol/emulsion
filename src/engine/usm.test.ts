@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { describe, expect, it } from 'vitest';
-import { L_SCALE, thresholdMultiply, unsharpMask, usmKernel, usmParams } from './usm';
+import { L_SCALE, MASK_RANGE, neighbourhoodMask, thresholdMultiply, unsharpMask, usmKernel, usmParams } from './usm';
 import type { Plane } from './capture';
 
 const plane = (w: number, h: number, f: (i: number, j: number) => number): Plane => ({
@@ -71,6 +71,39 @@ describe("RawTherapee's unsharp mask", () => {
     // The mask is blurred by 2 px, so a lone edge peaks below 1.
     expect(masked.data[8 * 48 + 31]).toBeGreaterThan(0.5);
     expect(open.data.every((v) => v === 1)).toBe(true);
+  });
+});
+
+describe('the neighbourhood threshold (sharpenVersion 2)', () => {
+  // Texture of a given strength (L* / 100) with an even local contrast.
+  const texture = (amp: number) => plane(48, 32, (i, j) => 0.5 + amp * Math.sin(i * 1.9) * Math.sin(j * 2.3));
+  const kept = (amp: number, masking: number) => unsharpMask(texture(amp), usmParams(20, 1, masking, 2)).mask.data[16 * 48 + 24];
+
+  it('maps Masking onto a threshold in L*, and leaves edits without the version on the contrast mask', () => {
+    expect(usmParams(20, 0.5, 50, 2)).toEqual({ amount: 200, radius: 0.5, contrast: 0, threshold: MASK_RANGE / 2 });
+    expect(usmParams(20, 0.5, 50)).toEqual({ amount: 200, radius: 0.5, contrast: 100 });
+  });
+
+  it('keeps 1 - threshold / local detail, and nothing under the threshold', () => {
+    const diff = plane(40, 40, (i, j) => ((i + j) % 2 ? 0.02 : -0.02)); // 2 L* everywhere
+    expect(neighbourhoodMask(diff, 0.5).data[20 * 40 + 20]).toBeCloseTo(0.75, 6);
+    expect(neighbourhoodMask(diff, 1.5).data[20 * 40 + 20]).toBeCloseTo(0.25, 6);
+    expect(neighbourhoodMask(diff, 2.5).data[20 * 40 + 20]).toBe(0);
+  });
+
+  it('depends on the ratio of detail to Masking, so it eases off instead of switching', () => {
+    expect(kept(0.02, 10)).toBeCloseTo(kept(0.04, 20), 6);
+    const shares = [5, 10, 20, 30].map((m) => kept(0.03, m));
+    expect(shares).toEqual([...shares].sort((a, b) => b - a));
+    expect(shares[0]).toBeGreaterThan(0.7);
+    expect(kept(0.002, 10)).toBe(0);
+  });
+
+  it('sharpens everywhere at Masking 0, as before', () => {
+    const L = texture(0.03);
+    const now = unsharpMask(L, usmParams(40, 0.8, 0, 2)), before = unsharpMask(L, usmParams(40, 0.8, 0));
+    expect(now.delta.data).toEqual(before.delta.data);
+    expect(now.mask.data.every((v) => v === 1)).toBe(true);
   });
 });
 

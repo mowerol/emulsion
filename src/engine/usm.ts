@@ -11,12 +11,24 @@
 // turns it on). Sliders: Sharpening 0-100 is RawTherapee's amount / 10 (its default 200 at 20,
 // its maximum 1000 at 100), Radius is RawTherapee's radius, Masking 0-100 is its contrast
 // threshold / 2 (its default 20 at 10).
+//
+// Masking (sharpenVersion 2) is darktable's sharpen threshold, src/iop/sharpen.c at commit
+// 45980b69bf45617097508ffc25bb575b0199b0e1, Copyright (C) 2009-2026 darktable developers: the
+// lightness difference is soft-thresholded, in L*. Deviation: the threshold is weighed against the
+// RMS difference of the pixel's neighbourhood instead of the pixel alone, the windowed group-lasso
+// shrinkage of Kowalski, Siedenburg and Doerfler, "Social Sparsity! Neighborhood Systems Enrich
+// Structured Shrinkage Operators" (IEEE Trans. Signal Processing 61(10), 2013), with the 2 px
+// Gaussian window buildBlendMask blurs by. Why: measured against exports of a reference raw
+// developer (a 156-patch chart at 10 settings, 9 raw crops at 6; docs/research/sharpening-masking.md),
+// RawTherapee's contrast mask missed the share of sharpening kept by 17 points RMS at its best scale, and the per-pixel threshold left
+// twice the error on photos (p95 0.97 against 0.45 L*). One fitted value: MASK_RANGE.
+// Edits saved before it keep RawTherapee's mask.
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // Reference implementation of Sharpening: RawTherapee's unsharp mask on the
 // print's lightness. The lightness is blurred by the radius; the difference,
 // shaped by RawTherapee's threshold curve and scaled by the amount, is added
-// back where a contrast mask says there is detail.
+// back where a mask says there is detail.
 
 import { blendMask, gaussian1d, type Plane } from './capture';
 
@@ -27,6 +39,9 @@ export const THRESHOLD = [20, 80, 2000, 1200] as const;
 /** The cap on |difference| before the threshold curve, as in ipsharpen.cc. */
 export const UPPER_BOUND = 2000;
 
+/** Masking 100's threshold, in L*. Fitted (see the header); darktable's own default is 0.5. */
+export const MASK_RANGE = 4.2;
+
 export interface UsmParams {
   /** RawTherapee's amount, percent (200 is its default). */
   amount: number;
@@ -34,10 +49,14 @@ export interface UsmParams {
   radius: number;
   /** RawTherapee's contrast threshold (0 to 200); 0 sharpens everywhere. */
   contrast: number;
+  /** The neighbourhood threshold in L*, in place of the contrast mask; 0 sharpens everywhere. */
+  threshold?: number;
 }
 
-/** The slider values to RawTherapee's parameters. */
-export const usmParams = (sharpen: number, radius: number, masking: number): UsmParams => ({ amount: sharpen * 10, radius, contrast: masking * 2 });
+/** The slider values to the parameters. `version` is the recipe's sharpenVersion: absent keeps RawTherapee's contrast mask. */
+export const usmParams = (sharpen: number, radius: number, masking: number, version?: 2): UsmParams => version === 2
+  ? { amount: sharpen * 10, radius, contrast: 0, threshold: (masking / 100) * MASK_RANGE }
+  : { amount: sharpen * 10, radius, contrast: masking * 2 };
 
 /**
  * Threshold<int>::multiply for a double threshold that does not start at one:
@@ -79,16 +98,27 @@ function blur(p: Plane, k: number[]): Plane {
 }
 
 /**
+ * The share of the sharpening each pixel keeps, 0 to 1: darktable's soft threshold (in L*) on the
+ * RMS of `diff` (0 to 1 scale) around the pixel, over buildBlendMask's 2 px Gaussian.
+ */
+export function neighbourhoodMask(diff: Plane, threshold: number): Plane {
+  const power = blur({ ...diff, data: diff.data.map((d) => (d * 100) ** 2) }, gaussian1d(2));
+  return { ...power, data: power.data.map((s) => (s > 0 ? Math.max(1 - threshold / Math.sqrt(s), 0) : 0)) };
+}
+
+/**
  * Sharpen a lightness plane (0 to 1, L* / 100) at `scale` = this plane's width
  * over the full-resolution width. Returns the change in lightness for each
- * pixel (same 0 to 1 scale) and the contrast mask (0 to 1).
+ * pixel (same 0 to 1 scale) and the mask (0 to 1).
  */
 export function unsharpMask(L: Plane, p: UsmParams, scale = 1): { delta: Plane; mask: Plane } {
   const n = L.w * L.h;
   const Lrt: Plane = { w: L.w, h: L.h, data: L.data.map((v) => v * L_SCALE) };
   const ones: Plane = { w: L.w, h: L.h, data: new Float64Array(n).fill(1) };
-  const mask = blendMask(Lrt, ones, p.contrast / 100);
   const blurred = blur(Lrt, usmKernel(p.radius * scale));
+  const mask = p.threshold
+    ? neighbourhoodMask({ ...Lrt, data: Lrt.data.map((v, k) => (v - blurred.data[k]) / L_SCALE) }, p.threshold)
+    : blendMask(Lrt, ones, p.contrast / 100);
   const delta = new Float64Array(n);
   for (let k = 0; k < n; k++) {
     const diff = Lrt.data[k] - blurred.data[k];

@@ -1473,7 +1473,7 @@ export class Engine {
     const captured = !compare && this.captureReady(src, recipe);
     const iterations = !compare && !captured && src.capture && g.float32 ? iterationsFor(recipe.captureSharpening) : 0;
     const lens = src.mode === InputMode.SceneLinear && src.lens?.correction ? lensSpline(src.lens.correction, src.w, src.h, recipe.lens ?? null) : null;
-    const usm = usmParams(recipe.sharpen ?? 0, recipe.sharpenRadius ?? 0.5, recipe.sharpenMasking ?? 0);
+    const usm = usmParams(recipe.sharpen ?? 0, recipe.sharpenRadius ?? 0.5, recipe.sharpenMasking ?? 0, recipe.sharpenVersion);
     const dehazeCount = Number(recipe.dehaze !== 0) + recipe.masks.filter(m => maskActive(m) && m.dehaze !== 0).length;
     const profiled = compare ? null : this.profiledJob(src, recipe);
     const setup = {
@@ -2167,8 +2167,8 @@ export class Engine {
 
   /**
    * RawTherapee's unsharp mask over the whole photo, on the print's lightness:
-   * returns the target holding the change in lightness (.r) and the contrast
-   * mask (.g). `kernel` is the lightness blur for this source size.
+   * returns the target holding the change in lightness (.r) and the mask (.g).
+   * `kernel` is the lightness blur for this source size.
    */
   private usmMap(w: number, h: number, p: UsmParams, kernel: number[], drawInput: (t: Target) => void): Target {
     return this.drain(this.usmSteps(w, h, p, kernel, drawInput));
@@ -2200,21 +2200,25 @@ export class Engine {
     const m = gaussian1d(2);
     const pad = (k: number[], n: number) => [...k, ...new Array(n - k.length).fill(0)];
     const common = {
-      uIn: 0, uThreshold: p.contrast / 100, uAmount: p.amount / 100,
+      uIn: 0, uThreshold: p.contrast / 100, uNear: p.threshold ?? 0, uAmount: p.amount / 100,
       uG: pad(kernel, 25), uGHalf: (kernel.length - 1) / 2, uM: pad(m, 13), uMHalf: (m.length - 1) / 2,
     };
+    // With a threshold the map ends in a, so the map made before is gone from here on.
+    const modes = p.threshold ? [0, 1, 3, 4] : [0, 1, 2];
+    if (!scratch) this.L.usmMade = null;
     drawInput(a);
     yield;
     // The passes below overwrite b, where Clarity's tap left its print.
     this.L.printMade = null;
-    for (const [mode, from] of [a, b, a].entries()) {
-      const to = from === a ? b : a;
+    let from = a, to = b;
+    for (const mode of modes) {
       g.bind(0, from.tex);
       this.usmP.set({ ...common, uMode: mode });
       g.draw(this.usmP, to, to.w, to.h);
-    yield;
+      [from, to] = [to, from];
+      yield;
     }
-    return b;
+    return from;
   }
 
   /** The colour equalizer's targets for a w × h source, made on first use (one size at a time). */
@@ -3648,7 +3652,7 @@ export class Engine {
       this.eqTargets(src.w, src.h);
     }
     // Sharpening needs 32-bit targets, and a radius RawTherapee would blur at this size.
-    const usmP = usmParams(recipe?.sharpen ?? 0, recipe?.sharpenRadius ?? 0.5, recipe?.sharpenMasking ?? 0);
+    const usmP = usmParams(recipe?.sharpen ?? 0, recipe?.sharpenRadius ?? 0.5, recipe?.sharpenMasking ?? 0, recipe?.sharpenVersion);
     // A live whole-photo stand-in must still show a sharpening change when its preview
     // texels are too coarse for the sensor-pixel kernel. The finished pipe keeps its radius.
     const usmScale = opts.products && opts.live
@@ -3851,7 +3855,7 @@ export class Engine {
       ? `${maskClarity.length ? sceneKey : textureKey}|log|${clarityStage}|${JSON.stringify(maskClarity)}`
       : `${ceKey}|${pick(u, BEFORE_CLARITY)}|${clarityStage}|${JSON.stringify(maskClarity)}${structureKey}`;
     // Sharpening reads the print, after everything up to it, Clarity included (its amount too).
-    const usmKey = `${detailLog ? `${ceKey}|${pick(u, BEFORE_CLARITY)}|${llKey}${structureKey}` : llKey}|${photoClarity}|${recipe?.sharpen},${recipe?.sharpenRadius},${recipe?.sharpenMasking}|${usmScale}`;
+    const usmKey = `${detailLog ? `${ceKey}|${pick(u, BEFORE_CLARITY)}|${llKey}${structureKey}` : llKey}|${photoClarity}|${recipe?.sharpen},${recipe?.sharpenRadius},${recipe?.sharpenMasking},${recipe?.sharpenVersion}|${usmScale}`;
     // A live drag holds each of these maps as made before it while its own settings stay the
     // same, even though an edit before it moved (Capture One's trick: the stages after the
     // dragged one keep their change in lightness); the dragged stage's own map stays live, and
@@ -3863,7 +3867,7 @@ export class Engine {
     const shapes = `${pick(u, ['uMaskCount', 'uMaskShapeCount', 'uMaskShapes', 'uMaskRange', 'uMaskRangeOn', 'uMaskRasters'])}|${meta.filter((_, i) => i % 4 === 0 || i % 4 === 3)}|${this.L.stack.generation}|${JSON.stringify(recipe?.masks.map(m => m.refine) ?? null)}`;
     const textureOwn = `${textureLog}|${pick(u, TEXTURE_STAGE)}|${JSON.stringify(maskTexture)}|${maskTexture.length ? shapes : ''}`;
     const clarityOwn = `${detailLog}|${clarityStage}|${JSON.stringify(maskClarity)}|${maskClarity.length ? shapes : ''}`;
-    const usmOwn = `${recipe?.sharpen},${recipe?.sharpenRadius},${recipe?.sharpenMasking}`;
+    const usmOwn = `${recipe?.sharpen},${recipe?.sharpenRadius},${recipe?.sharpenMasking},${recipe?.sharpenVersion}`;
     const holds = (made: { tex: WebGLTexture; key: string; own: string } | null, key: string, own: string) => {
       if (!made || made.tex !== src.tex) return false;
       if (made.key === key) return true;
