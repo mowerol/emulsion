@@ -16,6 +16,7 @@ export const APP_SETTING_KEYS = [
   'emulsion.control-workspaces',
   'emulsion.presetFavourites',
   'emulsion.presetCollections',
+  'emulsion.cameraDefaults',
   'emulsion.lookBrowser',
   'emulsion.libraryCatalog',
   'emulsion.keywordList',

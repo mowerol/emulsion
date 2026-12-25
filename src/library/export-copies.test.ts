@@ -5,7 +5,7 @@ const gpu = vi.hoisted(() => ({ ready: Promise.resolve(4096), upload: vi.fn(() =
   pixels: vi.fn(async (..._args: unknown[]) => new Uint8Array(8)), pixels16: vi.fn(async (..._args: unknown[]) => new Uint16Array(6)), release: vi.fn(), dropBuffers: vi.fn() }));
 vi.mock('./stillclient', () => ({ stillEngine: () => gpu, StillsLost: class extends Error {} }));
 vi.mock('./thumbs', () => ({ ensureCapture: vi.fn() }));
-vi.mock('../backend/api', () => ({
+vi.mock('../backend/api', () => ({ isTauri: () => false,
   loadImage: vi.fn(async () => ({ width: 2, height: 1 })),
   removeInpaint: vi.fn(async () => new Uint8Array(512 * 512 * 4)),
   checkExportDir: vi.fn(async () => {}),
@@ -14,7 +14,7 @@ vi.mock('../backend/api', () => ({
   exportExists: vi.fn(async () => false),
 }));
 import { checkExportDir, exportExists, loadImage, writeExport, removeInpaint } from '../backend/api';
-import { defaultRecipe, uneditedRecipe } from '../film/recipe';
+import { defaultRecipe, setRawDefault, uneditedRecipe } from '../film/recipe';
 import { exportPhotos } from './export';
 import { newCircleSpot } from '../film/retouch';
 import type { Photo } from './store';
@@ -35,6 +35,19 @@ it('requests the shared denoised source for RAW exports and surfaces failures', 
   expect(failed.written).toEqual([]);
   expect(failed.failed[0].error).toContain('Model missing');
   vi.mocked(loadImage).mockClear(); vi.mocked(writeExport).mockClear(); gpu.pixels.mockClear();
+});
+
+it('exports an unedited RAW with its camera default, denoised when that turns AI Noise Reduction on', async () => {
+  const recipe = { ...defaultRecipe(), contrast: 20, noiseReduction: { enabled: true, amount: 42, model: 'rawnind-linear-v1' as const } };
+  setRawDefault(() => recipe);
+  try {
+    const photo: Photo = { path: '/test.ORF', rel: 'test.ORF', name: 'test.ORF', size: 1, modified: 0, recipe: null,
+      seed: 1, white: null, rating: 0, label: null, flag: null, raw: true, pair: null };
+    const result = await exportPhotos([photo], { dir: '/exports', subfolder: '', longEdge: null, format: { kind: 'jpeg' as const, quality: 92 }, existing: 'rename' as const }, vi.fn(), { canceled: false });
+    expect(result.failed).toEqual([]);
+    expect(loadImage).toHaveBeenLastCalledWith('/test.ORF', 4096, 'rawnind-linear-v1');
+    expect((gpu.pixels.mock.calls[0] as unknown[])[1]).toBe(recipe);
+  } finally { setRawDefault(() => null); }
 });
 
 it('exports each version with its own recipe, a distinct name and the real source path', async () => {

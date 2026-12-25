@@ -190,7 +190,7 @@ export function DiskDirectory() {
 function ImportTile({ photo, checked, disabled, toggle, range }: { photo: Photo; checked: boolean; disabled: boolean; toggle: () => void; range: (e: MouseEvent) => void }) {
   const [ref, visible] = useVisible<HTMLLabelElement>();
   return <label ref={ref} className={`import-tile${checked ? ' checked' : ''}${disabled ? ' imported' : ''}`} title={photo.pair ? `${photo.name} + ${photo.pair.split(/[\\/]/).pop()}` : photo.name} onClick={range}>
-    <div className="import-thumb"><Thumb photo={photo} visible={visible} />{disabled && <span className="imported-badge">In library</span>}</div>
+    <div className="import-thumb"><Thumb photo={photo} visible={visible} defaults={false} />{disabled && <span className="imported-badge">In library</span>}</div>
     <span><input type="checkbox" aria-label={`Import ${photo.name}`} disabled={disabled} checked={checked} onChange={toggle} /><span className="import-tile-name">{photo.name}</span>{photo.pair && <span className="pair-tag">RAW+JPEG</span>}</span>
     <ExposureInfo photo={photo} visible={visible} reserve />
   </label>;

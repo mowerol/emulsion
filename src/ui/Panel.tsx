@@ -8,6 +8,7 @@ import { lookName } from '../film/looks';
 import { photoId } from '../library/copies';
 import { sidecarHistory, type EarlierEdit } from '../backend/api';
 import { flushSaves } from '../library/sidecars';
+import { defaultPresetFor, useCameraDefaultsVersion } from '../library/cameradefaults';
 // The lab order: what this frame is developed with.
 
 import { type ReactNode, memo, useCallback, useEffect, useRef, useState } from 'react';
@@ -294,6 +295,15 @@ function GrainSpeed({ recipe }: { recipe: Recipe | null }) {
   );
 }
 
+/** Reset the selected photos to unedited, and say what they went back to. */
+function resetPhotos() {
+  const t = targets(), one = t.length === 1;
+  editRecipes(t.map(photoId), () => null, one ? 'Reset photo' : `Reset ${t.length} photos`);
+  const preset = one ? defaultPresetFor(t[0]) : null;
+  showToast(preset ? `Back to its camera default, ${preset.name}` : one ? 'Back to the original'
+    : `${t.length} frames back to ${t.some(p => defaultPresetFor(p)) ? 'their defaults' : 'the original'}`);
+}
+
 /** Reset photo in the action bar: an icon that asks for a second click. */
 function ResetPhotoButton({ multi, count }: { multi: boolean; count: number }) {
   const [armed, setArmed] = useState(false);
@@ -308,9 +318,7 @@ function ResetPhotoButton({ multi, count }: { multi: boolean; count: number }) {
     onClick={() => {
       if (!armed) { setArmed(true); return; }
       setArmed(false);
-      const t = targets();
-      editRecipes(t.map(photoId), () => null, t.length === 1 ? 'Reset photo' : `Reset ${t.length} photos`);
-      showToast(t.length === 1 ? 'Back to the original' : `${t.length} frames back to the original`);
+      resetPhotos();
     }}><Eraser size={16} aria-hidden="true" /></button>;
 }
 
@@ -516,6 +524,7 @@ export function Panel() {
   const grouped = view === 'develop' && workspace.layout === 'workflow';
   useEffect(() => { if (grouped && controlsBody.current) controlsBody.current.scrollTop = 0; }, [workspace.group, personalGroup, temporaryMasks, grouped, !!editing]);
 
+  useCameraDefaultsVersion();
   const base = recipe ?? (photo ? uneditedRecipe(photo) : defaultRecipe());
   const curveSummary = useCurveSummary(recipe?.curve ?? null);
   const setCurve = useCallback((curve: ToneCurve | null) => editActive(r => ({ ...(r ?? defaultRecipe()), curve })), []);
@@ -648,11 +657,7 @@ export function Panel() {
           label={multi ? `Reset ${selectedCount} photos` : 'Reset photo'}
           confirm="Confirm reset"
           disabled={!targets().some((p) => p.recipe)}
-          onConfirm={() => {
-            const t = targets();
-            editRecipes(t.map(photoId), () => null, t.length === 1 ? 'Reset photo' : `Reset ${t.length} photos`);
-            showToast(t.length === 1 ? 'Back to the original' : `${t.length} frames back to the original`);
-          }}
+          onConfirm={resetPhotos}
         />
         <ConfirmButton
           label={`Apply to all ${total}`}

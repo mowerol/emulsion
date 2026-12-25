@@ -30,6 +30,7 @@ import { RANGE_CHANNELS } from '../film/masks';
 import { warmStageOf, type WarmStage } from '../engine/warm';
 import { defaultRecipe, uneditedRecipe } from '../film/recipe';
 import { D65_XY, clampWhiteBalance, neutralizingWhite, temperatureTint } from '../engine/whitebalance';
+import { defaultNoiseRefused, useCameraDefaultsVersion } from '../library/cameradefaults';
 import { STAGE_COLORS, activePhoto, developComparePhoto, editActive, finishCrop, setCropDraft, setPhotoWhite, setPhotoLens, setPhotoCamera, showToast, startCrop, useApp, withCaptures, captureUnread } from '../library/store';
 import { StageMenu } from './StageMenu';
 import { FULL, resolveFrame, rectFromTuple, bounds, orientedSize, rotateFrame } from '../film/crop';
@@ -227,9 +228,15 @@ export function Develop() {
   const stageId = useApp((s) => s.stageColor);
   const stage = STAGE_COLORS.find((c) => c.id === stageId)!;
   const path = photo?.path;
+  // What the photo develops with while unedited (`uneditedRecipe`: Emulsion Standard, or its camera's
+  // default preset), kept so its identity is stable.
+  const cameraDefaults = useCameraDefaultsVersion();
+  const unedited = useMemo(() => photo ? uneditedRecipe(photo) : null,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [photo?.path, photo?.raw, photo?.capture?.simulation, photo?.capture?.camera, photo?.camera, cameraDefaults]);
   // The decode: the AI model and hot pixel repair (decodeOf). Only the model is slow speculative work.
-  const noiseModel = photo?.raw ? decodeOf(photo.recipe) : null;
-  const wantsNoise = !!photo?.raw && noiseModelOf(photo.recipe) !== null;
+  const noiseModel = photo?.raw ? decodeOf(photo.recipe ?? unedited) : null;
+  const wantsNoise = !!photo?.raw && noiseModelOf(photo.recipe ?? unedited) !== null;
   // A photo that failed for want of the noise model loads again once it is downloaded.
   const noiseInstalls = useNoiseModel((s) => s.installs);
   const noiseRetry = wantsNoise ? noiseInstalls : 0;
@@ -405,6 +412,9 @@ export function Develop() {
         // If decoding failed, retain the embedded-preview fallback and its quality notice.
         await embedded;
         if (cancelled) return;
+        // Its camera default's model isn't for this sensor: it decodes again without it.
+        const shown = useApp.getState().photos.find((p) => photoId(p) === frameId);
+        if (shown && defaultNoiseRefused(shown, err)) return;
         // When only the decode failed, the preview stays on screen and edits apply
         // to it, so say so, and leave the message up long enough to read.
         const why = String(err);
@@ -443,11 +453,6 @@ export function Develop() {
   // crop, which measure in the photo's pixels, wait for the decode (unless it failed and the
   // thumbnail is what is being edited).
   const sizeKnown = !!src && (loaded!.res !== 'thumb' || decodeFailed === path);
-  // An unedited photo uses Emulsion Standard, default sharpening included (as in Lightroom).
-  // What the photo develops with while unedited (`uneditedRecipe`), kept so its identity is stable.
-  const unedited = useMemo(() => photo ? uneditedRecipe(photo) : null,
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [photo?.raw, photo?.capture?.simulation]);
   // A RAW the library hasn't read its film simulation or camera framing from yet (one from an older
   // catalog, or ahead of the background pass) has them read now, so it opens with its look and crop.
   const unread = !!photo && captureUnread(photo);

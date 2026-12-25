@@ -7,6 +7,7 @@ import { recipeAssetFiles } from '../film/looks';
 import { decodeOf, noiseModelOf } from '../film/noisereduction';
 import { uneditedRecipe } from '../film/recipe';
 import { photoId, photoName } from '../library/copies';
+import { defaultNoiseRefused, useCameraDefaultsVersion } from '../library/cameradefaults';
 import { captureUnread, swapDevelopCompare, withCaptures, type Photo } from '../library/store';
 import { ensureCapture, loadCachedImage } from '../library/thumbs';
 import { DevelopClient, type SourceRef } from './developclient';
@@ -58,7 +59,9 @@ export const DevelopCompare = memo(function DevelopCompare({ photo, zoom, onZoom
   const client = started?.attempt === attempt ? started.client : null;
   const frameId = photoId(photo);
   const unread = captureUnread(photo);
-  const recipe = useMemo(() => photo.recipe ?? uneditedRecipe(photo), [photo.recipe, photo.raw, photo.capture?.simulation]);
+  const cameraDefaults = useCameraDefaultsVersion();
+  const recipe = useMemo(() => photo.recipe ?? uneditedRecipe(photo),
+    [photo.path, photo.recipe, photo.raw, photo.capture?.simulation, photo.capture?.camera, photo.camera, cameraDefaults]);
   const noise = photo.raw ? decodeOf(recipe) : null;
   const noiseRetry = useNoiseModel(s => photo.raw && noiseModelOf(recipe) ? s.installs : 0);
   const sourceVersion = JSON.stringify([photo.size, photo.modified]);
@@ -107,6 +110,8 @@ export const DevelopCompare = memo(function DevelopCompare({ photo, zoom, onZoom
   const previewEdge = client ? Math.min(PREVIEW_MAX, client.maxTextureSize) : 0;
   const previewResult = useCompareSource(client, photo.path, previewEdge, noise, sourceVersion, noiseRetry);
   const preview = previewResult?.source;
+  // Its camera default's model isn't for this sensor: it decodes again without it.
+  useEffect(() => { if (previewResult?.error) defaultNoiseRefused(photo, previewResult.error); }, [previewResult]);
   const frame = resolveFrame(recipe, preview?.frame);
   const [w, h] = preview ? orientedSize(frame, preview.fullW, preview.fullH) : [1, 1];
   const width = w * frame.w, height = h * frame.h;

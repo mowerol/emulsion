@@ -59,7 +59,7 @@ export function camera(stored: string): Camera {
   return result;
 }
 
-type HasCamera = { capture?: { camera: string | null } | null; camera?: { make: string; model: string } | null };
+type HasCamera = { capture?: { camera?: string | null } | null; camera?: { make: string; model: string } | null };
 
 /** A photo's camera, or null when it has none or it hasn't been read yet. */
 export function photoCamera(p: HasCamera): Camera | null {
