@@ -7,7 +7,9 @@ import { getSetting, setSetting } from './appsettings';
 let entries: Preset[] = [];
 const listeners = new Set<() => void>();
 function changed() { listeners.forEach(l => l()); }
-export function usePresets() { return useSyncExternalStore(cb => { listeners.add(cb); return () => { listeners.delete(cb); }; }, () => entries); }
+export const presetEntries = () => entries;
+export function onPresetsChanged(cb: () => void) { listeners.add(cb); return () => { listeners.delete(cb); }; }
+export function usePresets() { return useSyncExternalStore(onPresetsChanged, presetEntries); }
 export async function refreshPresets() {
   if (!isTauri()) return;
   entries = (await invoke<unknown[]>('list_presets')).map(normalizePreset).filter((p): p is Preset => !!p);

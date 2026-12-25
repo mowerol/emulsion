@@ -700,13 +700,22 @@ input.range:disabled { opacity: 0.35; cursor: default; }
 .settings-dialog { width: min(560px, calc(100vw - 48px)); max-height: calc(100dvh - 48px); padding: 0; color: var(--text); display: flex; flex-direction: column; gap: 0; }
 .settings-dialog::backdrop { background: var(--scrim); }
 .settings-dialog header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 18px 24px 12px; border-bottom: 1px solid var(--line); }
-.settings-sections { overflow: auto; padding: 8px 24px 24px; display: grid; gap: 20px; }
+.settings-sections { overflow: auto; padding: 8px 24px 24px; display: grid; align-content: start; gap: 20px; }
+/* Settings: one frame for every tab, so the tabs stay put, and a line between a tab's sections. */
+.settings-dialog header:has(+ .settings-tabs) { border-bottom: 0; }
+.settings-tabs { flex: none; margin: 0 24px 16px; }
+.settings-tabs button { white-space: nowrap; }
+.settings-tabs button[aria-selected='true'] { background: var(--sel); color: var(--text); }
+.settings-tabs button:focus-visible { outline-offset: -2px; }
+.settings-tabs + .settings-sections { flex: 0 1 500px; min-height: 0; border-top: 1px solid var(--line); padding-top: 16px; }
+.settings-tabs + .settings-sections section + section { border-top: 1px solid var(--line); padding-top: 18px; }
+.settings-tabs + .settings-sections h3 { margin: 0 0 6px; font-size: 13px; color: var(--text); }
 .settings-sections section { display: grid; gap: 2px; }
 .settings-sections h3 { margin: 12px 0 6px; font-size: 12px; font-weight: 600; color: var(--muted); }
 .settings-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 16px; min-height: 36px; padding: 4px 0; font-size: 13px; }
 .settings-label { display: grid; gap: 2px; min-width: 0; }
 .settings-label small { font-size: 11px; color: var(--text3); }
-.settings-control { display: flex; justify-content: flex-end; min-width: 0; }
+.settings-control { display: flex; justify-content: flex-end; align-items: center; gap: 4px; min-width: 0; }
 .settings-control .seg { min-width: 160px; }
 .settings-control select { min-width: 160px; }
 .settings-zoom { display: grid; grid-template-columns: 88px 40px auto; align-items: center; gap: 8px; }
@@ -717,6 +726,10 @@ input.range:disabled { opacity: 0.35; cursor: default; }
   .settings-control:has(.settings-zoom) { justify-content: stretch; }
 }
 .settings-note { margin: 0 0 8px; font-size: 12px; color: var(--text2); }
+/* RAW defaults: one column of menus, whatever the presets are called. */
+.settings-defaults { display: grid; gap: 20px; }
+.settings-defaults .settings-control select { width: 220px; }
+.settings-defaults .icon-btn { width: 24px; height: 24px; flex: none; }
 .settings-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .backup-dialog { width: min(520px, calc(100vw - 48px)); }
 .backup-dialog .settings-sections { gap: 4px; padding-bottom: 12px; }
@@ -1770,7 +1783,8 @@ select:not([multiple]):disabled { opacity: 0.4; cursor: default; }
 .preset-scope { max-width: 100%; color: var(--text3); font-size: 11px; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .preset-row .icon-btn { width: 24px; height: 24px; }
 .preset-row .star-on { color: var(--text); }
-.preset-row .overflow-menu { bottom: auto; top: calc(100% + 4px); left: auto; right: 0; }
+.preset-row .overflow-menu { bottom: auto; top: calc(100% + 4px); left: auto; right: 0; width: max-content; max-width: 280px; }
+.preset-confirm > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .preset-confirm { display: flex; align-items: center; gap: 8px; padding: 6px 8px; font-size: 12px; color: var(--text2); }
 .preset-sheet { display: flex; flex-direction: column; gap: 12px; padding: 4px 0 16px; }
 .preset-sheet header { display: flex; align-items: center; gap: 8px; min-height: 40px; font-weight: 600; }

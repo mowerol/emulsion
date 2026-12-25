@@ -5,9 +5,10 @@ import { Copy, Eye, Trash2 } from 'lucide-react';
 import { LookFolderChoices } from './LookFolderChoices';
 import { PACK, PACKS, lookName, withLook, type PackId } from '../film/looks';
 import type { StockId } from '../film/stocks';
-import { defaultRecipe, type Recipe } from '../film/recipe';
+import { defaultRecipe, uneditedRecipe, type Recipe } from '../film/recipe';
 import type { Photo } from '../library/store';
 import { photoId } from '../library/copies';
+import { useCameraDefaultsVersion } from '../library/cameradefaults';
 import { useTileRenders } from './tilerenders';
 import { deleteLookFolder, moveLook, useUserLooksVersion } from '../library/userlooks';
 import { choiceKey, lookChoices, lookGroups, setHiddenLookGroups, setLookBrowserView, toggleLookFavourite, toggleLookGroup, useLookBrowser, type LookChoice } from './lookbrowser';
@@ -103,7 +104,11 @@ function LookGroups({ photo, groups, view, selected, favourites, onPick, onDelet
   onPick: (item: LookChoice) => void; onDelete: (item: LookChoice) => Promise<void>; onDuplicate: (item: LookChoice) => (() => void) | undefined;
 }) {
   const root = useRef<HTMLDivElement>(null);
-  const base = useMemo(() => withoutLook(photo?.recipe ?? defaultRecipe()), [photo?.recipe]);
+  // An unedited photo's tiles start from what picking a look on it starts from.
+  const cameraDefaults = useCameraDefaultsVersion();
+  const base = useMemo(() => withoutLook(photo ? photo.recipe ?? uneditedRecipe(photo) : defaultRecipe()),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [photo?.recipe, photo?.raw, photo?.capture, cameraDefaults]);
   const baseKey = useMemo(() => JSON.stringify(base), [base]);
   const shown = groups.filter(g => g.entries.length > 0);
   // A look can show twice (Favourites and its collection), so tiles are keyed by group too.

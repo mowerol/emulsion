@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { noiseEnabled } from '../film/noisereduction';
 import { framePixels, resolveFrame } from '../film/crop';
-import type { Recipe } from '../film/recipe';
+import { uneditedRecipe, type Recipe } from '../film/recipe';
 import type { Photo } from '../library/store';
 import { sourceForPreview, thumbs } from '../library/thumbs';
 import { stillEngine, type StillSource } from '../library/stillclient';
@@ -23,7 +23,7 @@ export function useTileRenders({ photo, keys, recipeFor, baseKey, root, size }: 
   root: RefObject<HTMLElement | null>;
   size: readonly [number, number];
 }) {
-  const recipe = photo?.recipe ?? null;
+  const recipe = photo ? photo.recipe ?? uneditedRecipe(photo) : null;
   const path = photo?.path;
   const seed = photo?.seed ?? 0;
   const white = photo?.white ?? null;
