@@ -924,15 +924,17 @@ function probeColorEq(eng: Engine) {
     ['mixed', { hue: [0, 20, 0, -40, 0, 30, 0, 0], sat: [0, -50, 30, 0, 0, 40, 0, -80], bright: [-40, 0, 20, 0, 0, -30, 0, 0] }, 1],
     ['preview', { hue: [10, 0, 0, 0, 0, 0, 0, 0], sat: [0, 0, 0, 50, 0, 0, 0, 0], bright: [0, 0, 0, 0, -50, 0, 0, 0] }, 0.4],
   ] as const) {
-    const c = { hue: [...color.hue], sat: [...color.sat], bright: [...color.bright] };
-    const got = eng.probeColorEq(Float32Array.from(rgb), w, h, c, roi);
-    const ref = colorEqualize(rgb, w, h, colorEqParams(c), roi);
-    let worst = 0, big = 0;
-    for (let k = 0; k < rgb.length; k++) {
-      worst = Math.max(worst, Math.abs(got[k] - ref[k]));
-      big = Math.max(big, Math.abs(ref[k] - rgb[k]));
+    for (const version of [undefined, 2] as const) {
+      const c = { version, hue: [...color.hue], sat: [...color.sat], bright: [...color.bright] };
+      const got = eng.probeColorEq(Float32Array.from(rgb), w, h, c, roi);
+      const ref = colorEqualize(rgb, w, h, colorEqParams(c), roi);
+      let worst = 0, big = 0;
+      for (let k = 0; k < rgb.length; k++) {
+        worst = Math.max(worst, Math.abs(got[k] - ref[k]));
+        big = Math.max(big, Math.abs(ref[k] - rgb[k]));
+      }
+      cases[version === 2 ? `${name}Calibrated` : name] = { worst, largestChange: big };
     }
-    cases[name] = { worst, largestChange: big };
   }
   // A look's instance, then the photo's on its output (darktable's two instances in a row).
   {

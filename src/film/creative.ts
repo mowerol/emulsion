@@ -154,7 +154,7 @@ export function scaledSettings(s: ProfileSettings, amount: number): ProfileSetti
 export function scaledColor(c: ColorAdjust | null | undefined, amount: number): ColorAdjust | null {
   if (!c || amount <= 0) return null;
   const k = Math.min(amount, 1);
-  return tidyColor(k === 1 ? c : { hue: c.hue.map((v) => v * k), sat: c.sat.map((v) => v * k), bright: c.bright.map((v) => v * k) });
+  return tidyColor(k === 1 ? c : { ...c, hue: c.hue.map((v) => v * k), sat: c.sat.map((v) => v * k), bright: c.bright.map((v) => v * k) });
 }
 
 /** The HSL of the recipe's look (its colour equalizer instance before the photo's), at the look's Amount. */

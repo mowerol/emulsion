@@ -158,6 +158,7 @@ describe('creative profiles', () => {
     // Amount scales every value towards 0; nothing left is no instance.
     expect(scaledColor(color, 0.5)).toEqual({ hue: [0, 10, 0, 0, 0, 0, 0, 0], sat: [20, 0, 0, 0, -15, 0, 0, 0], bright: [0, 0, 5, 0, 0, 0, 0, 0] });
     expect(scaledColor(color, 0)).toBeNull();
+    expect(scaledColor({ ...color, version: 2 }, 0.5)?.version).toBe(2);
     expect(scaledSettings(s, 0.5).color).toEqual(scaledColor(color, 0.5));
     const applied: Recipe = { ...defaultRecipe(), lookEnabled: true, lookAmount: 50, lookSnapshot: { id: 'x', name: 'X', revision: 1, kind: 'look', settings: s } };
     expect(lookColorFor(applied)).toEqual(scaledColor(color, 0.5));

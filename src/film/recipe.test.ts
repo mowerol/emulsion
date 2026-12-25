@@ -1,9 +1,25 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { describe, expect, it } from 'vitest';
 import { SLIDERS, defaultRecipe, normalizeRecipe, recipeKey, resetAdjustments, resetSection, sectionChanged, withSettingsFrom, withStock } from './recipe';
-import { filmStructureOf, withGlowFilter, withSlider } from './recipe';
+import { colorSliderOffset, CURRENT_COLOR_VERSION, filmStructureOf, withColorValue, withGlowFilter, withSlider } from './recipe';
 import { withLook } from './looks';
 import { COPY_GROUPS } from './copysettings';
+
+it('uses the calibrated HSL response for new adjustments and preserves saved HSL', () => {
+  const legacy = normalizeRecipe({ color: { hue: [80], sat: [-30], bright: [30] } })!;
+  expect(withColorValue(legacy, 'hue', 0, 120).color?.version).toBeUndefined();
+  expect(colorSliderOffset('hue', 120, legacy.color?.version)).toBe(36);
+  expect(colorSliderOffset('sat', 100, legacy.color?.version)).toBe(0.5);
+
+  const edited = withColorValue(resetSection(legacy, 'color'), 'sat', 0, 100);
+  expect(edited.color?.version).toBe(CURRENT_COLOR_VERSION);
+  expect(normalizeRecipe(JSON.parse(JSON.stringify(edited)))?.color).toEqual(edited.color);
+  expect(colorSliderOffset('sat', 100, edited.color?.version)).toBe(0.8);
+  expect(colorSliderOffset('sat', -100, edited.color?.version)).toBe(-0.6);
+  expect(colorSliderOffset('bright', 100, legacy.color?.version)).toBe(0.3);
+  expect(colorSliderOffset('bright', 100, edited.color?.version)).toBe(1);
+  expect(withColorValue(edited, 'sat', 0, 0).color).toBeNull();
+});
 
 it('preserves saved HDR processing and adopts adaptive processing only when an old control is clear', () => {
   const legacy = normalizeRecipe({ shadows: 70, highlights: -80, whites: 25, blacks: -10 })!;

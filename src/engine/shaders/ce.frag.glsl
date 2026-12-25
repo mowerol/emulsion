@@ -44,6 +44,7 @@ uniform vec4 uCeSat[128];
 uniform vec4 uCeBright[128];
 // x: saturation shift, y: brightness shift, z: gradient amplitude, w: white (UCS L*)
 uniform vec4 uCeShift;
+uniform int uCeCalibrated;
 
 ivec2 gMax;
 vec4 at(sampler2D t, ivec2 p) { return texelFetch(t, clamp(p, ivec2(0), gMax), 0); }
@@ -63,6 +64,18 @@ float lut(int which, float hue) {
   int i1 = int(x1) & 511;
   float y0 = lutAt(which, i0);
   return y0 + (i0 != i1 ? (x - x0) * (lutAt(which, i1) - y0) : 0.0);
+}
+
+// liftColorMidtones in colorequal.ts. The transfer extends linearly below black.
+vec3 liftColorMidtones(vec3 rgb, float amount) {
+  if (amount == 0.0) return rgb;
+  vec3 encoded = mix(12.92 * rgb, 1.055 * pow(max(rgb, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), rgb));
+  float lo = min(encoded.r, min(encoded.g, encoded.b));
+  float hi = max(encoded.r, max(encoded.g, encoded.b));
+  float tone = clamp(0.5 * (lo + hi), 0.0, 1.0);
+  float shift = amount * (hi - lo) * 4.0 * tone * (1.0 - tone);
+  vec3 lifted = max(min(vec3(0.0), encoded), encoded + shift);
+  return mix(lifted / 12.92, pow(max((lifted + 0.055) / 1.055, vec3(0.0)), vec3(2.4)), step(vec3(0.04045), lifted));
 }
 
 // _get_satweight with darktable's contrast 0.
@@ -101,6 +114,13 @@ float chromaOf(vec4 a) {
 vec3 hsbToJch(vec3 h) {
   float C = h.y * h.z;
   return vec3(h.z / (pow(C, CB_HK) + 1.0), C, h.x);
+}
+
+float gamutSaturationLimit(vec3 hsb) {
+  vec3 jch = hsbToJch(hsb);
+  float maxC = 15.932993652962535 * pow(jch.x * uCeShift.w, 0.6523997524738018) * pow(cbLookupGamut(jch.z), 0.6007557017508491) / uCeShift.w;
+  float boundaryBrightness = jch.x * (pow(maxC, CB_HK) + 1.0);
+  return boundaryBrightness > 0.0 ? maxC / boundaryBrightness : 0.0;
 }
 
 void main() {
@@ -156,7 +176,8 @@ void main() {
     float gy = 47.0 / 255.0 * (s00 - s02 + s20 - s22) + 162.0 / 255.0 * (s10 - s12);
     float g = max(0.0, length(vec2(gx, gy)) - 0.02);
     float grad = uCeShift.z * g * g;
-    vec3 corr = chromaOf(here) > 1.52587890625e-5 ? vec3(lut(0, hsb.x), lut(1, hsb.x), hsb.y * (lut(2, hsb.x) - 1.0)) : vec3(0.0, 1.0, 0.0);
+    float brightScale = uCeCalibrated == 1 ? 1.0 : hsb.y;
+    vec3 corr = chromaOf(here) > 1.52587890625e-5 ? vec3(lut(0, hsb.x), lut(1, hsb.x), brightScale * (lut(2, hsb.x) - 1.0)) : vec3(0.0, 1.0, 0.0);
     outColor = vec4(corr, grad);
   } else if (uMode == 4) {
     // Gaussian moments of the guide UV and its cross moments with the saturation and brightness corrections.
@@ -201,16 +222,23 @@ void main() {
     vec4 here = texelFetch(uA, p, 0);
     vec2 c = vec2(a.x * m.x + a.y * m.y, a.z * m.x + a.w * m.y) + b;
     float satC = 1.0 + (c.x - 1.0) * satWeight(here.w - uCeShift.x);
-    float brC = c.y * (1.0 - clamp(grad, 0.0, 1.0)) * satWeight(here.w - uCeShift.y);
+    bool calibrated = uCeCalibrated == 1;
+    float brightWeight = calibrated ? 1.0 : satWeight(here.w - uCeShift.y);
+    float brC = c.y * (1.0 - clamp(grad, 0.0, 1.0)) * brightWeight;
     vec3 hsb = hsbOf(here);
-    hsb = vec3(hsb.x + texelFetch(uD, p, 0).z, max(0.0, hsb.y * (1.0 + 2.0 * (satC - 1.0))), max(0.0, hsb.z * (1.0 + 8.0 * brC)));
+    float brightness = calibrated ? hsb.z : max(0.0, hsb.z * (1.0 + 8.0 * brC));
+    hsb = vec3(hsb.x + texelFetch(uD, p, 0).z, hsb.y, brightness);
+    float satOffset = satC - 1.0;
+    if (calibrated && satOffset > 0.0 && hsb.y > 0.0) {
+      float headroom = 1.0 - min(1.0, hsb.y / max(gamutSaturationLimit(hsb), CB_TINY));
+      satOffset *= headroom * headroom;
+    }
+    hsb.y = max(0.0, hsb.y * (1.0 + 2.0 * satOffset));
     // gamut_map_HSB
-    vec3 jch = hsbToJch(hsb);
-    float maxC = 15.932993652962535 * pow(jch.x * uCeShift.w, 0.6523997524738018) * pow(cbLookupGamut(jch.z), 0.6007557017508491) / uCeShift.w;
-    float bB = jch.x * (pow(maxC, CB_HK) + 1.0);
-    float bS = bB > 0.0 ? maxC / bB : 0.0;
+    float bS = gamutSaturationLimit(hsb);
     hsb.y = cbSoftClip(hsb.y, 0.8 * bS, bS);
     vec3 xyz = cbXyYToXyz(cbJCHToXyY(hsbToJch(hsb), uCeShift.w));
-    outColor = vec4(uCbXyzToRgb * xyz, 1.0);
+    vec3 rgb = uCbXyzToRgb * xyz;
+    outColor = vec4(calibrated ? liftColorMidtones(rgb, brC) : rgb, 1.0);
   }
 }

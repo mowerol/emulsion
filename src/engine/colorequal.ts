@@ -10,6 +10,8 @@
 // white level +1 EV, hue analysis radius 1.5, effect radius 1, guided filter on, node placement 0); at
 // those radii darktable never downsamples, so that path is not ported. Lab-free: everything is in
 // darktable UCS 22 from scene-linear Rec.2020 (D65), as darktable's working space.
+// New HSL edits blend adjacent reference hue bands, taper saturation boosts near the gamut
+// boundary, and use a midtone lift for Brightness. See docs/research/hsl-response.md.
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // Reference implementation of Colour: darktable's color equalizer. Eight hue
@@ -17,11 +19,12 @@
 // smooth periodic curves spread them across all hues. Two guided filters
 // keep the changes even across a coloured area, and keep them off greys.
 
-import { REC2020_TO_SRGB, mulMat, mulVec } from './color';
+import { REC2020_TO_SRGB, SRGB_TO_REC2020, mulMat, mulVec, srgbEotf, srgbOetf } from './color';
 import { REC2020_TO_XYZ, XYZ_TO_REC2020, GAMUT_LUT_SIZE, jchToHsb, lookupGamut, ucsJCHToXyY, workingGamut, xyYToUcsUV, xyYToXyz, xyzToXyY, yToLStar } from './colorbalance';
 import { gaussian1d } from './capture';
 import { choleskySolve } from './toneequalizer';
 import type { Vec3 } from '../film/stocks';
+import { COLOR_CHANNELS, CURRENT_COLOR_VERSION, colorSliderOffset, type ColorAdjust, type ColorChannel } from '../film/recipe';
 
 export const NODES = 8;
 export const NODE_NAMES = ['Red', 'Orange', 'Yellow', 'Green', 'Cyan', 'Blue', 'Lavender', 'Magenta'] as const;
@@ -37,10 +40,11 @@ export const DEFAULTS = { threshold: 0.1, smoothingHue: 1, contrast: 0, whiteLev
 export interface ColorEqParams {
   /** Hue shift per node, degrees (-180 to 180). */
   hue: number[];
-  /** Saturation per node, a gain (0 to 2; 1 leaves it). */
+  /** Saturation per node (1 leaves it). The gain is tapered near the gamut boundary in calibrated edits. */
   sat: number[];
-  /** Brightness per node, a gain (0 to 2; 1 leaves it). */
+  /** Brightness per node (1 leaves it). For midtone lift, the amount is the offset from 1. */
   bright: number[];
+  calibrated?: boolean;
 }
 
 export const isNeutral = (p: ColorEqParams) => p.hue.every((v) => v === 0) && p.sat.every((v) => v === 1) && p.bright.every((v) => v === 1);
@@ -79,15 +83,44 @@ export interface ColorEqLuts {
   sat: Float32Array;
   bright: Float32Array;
   maxBrightness: number;
+  calibrated: boolean;
+}
+
+// Reference sRGB hues (0, 30, 60, 120, 180, 240, 285, 330 degrees) at one moderate
+// saturation and lightness. Convert to UCS so selection still uses the filtered chromaticity.
+const REFERENCE_SWATCHES: Vec3[] = [
+  [0.75, 0.25, 0.25], [0.75, 0.5, 0.25], [0.75, 0.75, 0.25], [0.25, 0.75, 0.25],
+  [0.25, 0.75, 0.75], [0.25, 0.25, 0.75], [0.625, 0.25, 0.75], [0.75, 0.25, 0.5],
+];
+const fullTurn = 2 * Math.PI;
+const wrapHue = (h: number) => (h + fullTurn) % fullTurn;
+const REFERENCE_HUES = REFERENCE_SWATCHES.map(rgb => {
+  const { u, v } = pixelUvl(mulVec(SRGB_TO_REC2020, rgb.map(srgbEotf) as Vec3));
+  return wrapHue(Math.atan2(v, u));
+});
+
+/** Blend only the two closest bracketing swatches. The weights sum to one around the wheel. */
+function referenceHueLut(nodes: number[]): Float32Array {
+  return Float32Array.from({ length: GAMUT_LUT_SIZE }, (_, i) => {
+    const h = wrapHue((fullTurn * i) / GAMUT_LUT_SIZE - Math.PI);
+    const next = REFERENCE_HUES.findIndex(angle => angle > h);
+    const right = next < 0 ? 0 : next;
+    const left = (right + NODES - 1) % NODES;
+    const t = wrapHue(h - REFERENCE_HUES[left]) / wrapHue(REFERENCE_HUES[right] - REFERENCE_HUES[left]);
+    return nodes[left] + (nodes[right] - nodes[left]) * t * t * (3 - 2 * t);
+  });
 }
 
 /** commit_params: the three hue LUTs and the largest brightness gain (at least 1). */
 export function colorEqLuts(p: ColorEqParams): ColorEqLuts {
+  const calibrated = !!p.calibrated;
+  const hue = p.hue.map(deg);
   return {
-    sat: periodicRbf(p.sat, Math.PI, true),
-    hue: periodicRbf(p.hue.map(deg), (1 / DEFAULTS.smoothingHue) * Math.PI, false),
-    bright: periodicRbf(p.bright, Math.PI, true),
-    maxBrightness: Math.max(1, ...p.bright),
+    calibrated,
+    sat: calibrated ? referenceHueLut(p.sat) : periodicRbf(p.sat, Math.PI, true),
+    hue: calibrated ? referenceHueLut(hue) : periodicRbf(hue, (1 / DEFAULTS.smoothingHue) * Math.PI, false),
+    bright: calibrated ? referenceHueLut(p.bright) : periodicRbf(p.bright, Math.PI, true),
+    maxBrightness: calibrated ? 1 : Math.max(1, ...p.bright),
   };
 }
 
@@ -120,17 +153,31 @@ export function uvlToHsb(u: number, v: number, L: number): { hsb: Vec3; chroma: 
   return { hsb: jchToHsb(jch), chroma: jch[1] };
 }
 
-/** gamut_map_HSB: soft-clip saturation at constant brightness to the working gamut. */
-export function gamutMapHsb(hsb: Vec3, lut: ArrayLike<number> = workingGamut(), lWhite = WHITE): Vec3 {
+function gamutSaturationLimit(hsb: Vec3, lut: ArrayLike<number>, lWhite: number): number {
   const C = hsb[1] * hsb[2];
   const J = hsb[2] / (Math.pow(C, 1.33654221029386) + 1);
   const maxM2 = lookupGamut(lut, hsb[0]);
   const maxC = (15.932993652962535 * Math.pow(J * lWhite, 0.6523997524738018) * Math.pow(maxM2, 0.6007557017508491)) / lWhite;
-  const boundary = jchToHsb([J, maxC, hsb[0]]);
-  const soft = 0.8 * boundary[1];
-  const hard = boundary[1];
+  return jchToHsb([J, maxC, hsb[0]])[1];
+}
+
+/** gamut_map_HSB: soft-clip saturation at constant brightness to the working gamut. */
+export function gamutMapHsb(hsb: Vec3, lut: ArrayLike<number> = workingGamut(), lWhite = WHITE): Vec3 {
+  const hard = gamutSaturationLimit(hsb, lut, lWhite);
+  const soft = 0.8 * hard;
   const s = hsb[1] > soft ? soft + (1 - Math.exp(-(hsb[1] - soft) / (hard - soft))) * (hard - soft) : hsb[1];
   return [hsb[0], s, hsb[2]];
+}
+
+/** Give subdued colors more room to gain saturation. Negative corrections retain their full effect. */
+function adjustSaturation(hsb: Vec3, offset: number, calibrated: boolean): number {
+  const saturation = hsb[1];
+  if (calibrated && offset > 0 && saturation > 0) {
+    const boundary = gamutSaturationLimit(hsb, workingGamut(), WHITE);
+    const headroom = 1 - Math.min(1, saturation / Math.max(boundary, 1e-30));
+    offset *= headroom * headroom;
+  }
+  return Math.max(0, saturation * (1 + SAT_EFFECT * offset));
 }
 
 /** dt_UCS_HSB_to_XYZ. */
@@ -142,6 +189,20 @@ export function hsbToXyz(hsb: Vec3, lWhite = WHITE): Vec3 {
 
 /** HSB back to scene-linear Rec.2020. */
 export const hsbToRgb = (hsb: Vec3): Vec3 => mulVec(XYZ_TO_REC2020, hsbToXyz(hsb));
+
+/**
+ * Add the same offset to all three Rec.2020 channels after a perceptual transfer.
+ * Chroma sets the amount and a parabola gives the most travel to midtones.
+ */
+export function liftColorMidtones(rgb: Vec3, amount: number): Vec3 {
+  if (amount === 0) return rgb;
+  const encoded = rgb.map(srgbOetf) as Vec3;
+  const lo = Math.min(...encoded);
+  const hi = Math.max(...encoded);
+  const tone = Math.min(1, Math.max(0, (lo + hi) / 2));
+  const shift = amount * (hi - lo) * 4 * tone * (1 - tone);
+  return encoded.map(c => srgbEotf(Math.max(Math.min(0, c), c + shift))) as Vec3;
+}
 
 // ---------- Slider gradients ----------
 // darktable's GUI draws fixed gradients (a pastel saturation, a generic brightness ramp), which
@@ -181,19 +242,21 @@ export function nodeSwatch(node: number): Vec3 {
   return [hue, SWATCH_SHARE * lo, B];
 }
 
-/**
- * The colours along a node's slider, left to right: its swatch colour as each
- * slider position changes it. `hueDegrees` is darktable's hue shift at the
- * slider's ends; `satRange` and `brightRange` how far those gains move from 1.
- */
-export function sliderGradient(channel: 'hue' | 'sat' | 'bright', node: number, hueDegrees = 180, brightRange = 1, satRange = 1): string[] {
-  const [h, sat, b] = nodeSwatch(node);
+/** The colours along a slider, rendered with the same mapping as the adjustment. */
+export function sliderGradient(channel: ColorChannel, node: number, version?: ColorAdjust['version']): string[] {
+  const calibrated = version === CURRENT_COLOR_VERSION;
+  const swatch = calibrated ? mulVec(SRGB_TO_REC2020, REFERENCE_SWATCHES[node].map(srgbEotf) as Vec3) : null;
+  const { max } = COLOR_CHANNELS.find(c => c.key === channel)!;
+  const q = swatch ? pixelUvl(swatch) : null;
+  const [h, sat, b] = q ? uvlToHsb(q.u, q.v, q.L).hsb : nodeSwatch(node);
   return Array.from({ length: GRADIENT_STOPS }, (_, i) => {
     const t = (2 * i) / (GRADIENT_STOPS - 1) - 1;
+    const offset = colorSliderOffset(channel, max * t, version);
+    if (channel === 'bright' && swatch) return toHex(mulVec(REC2020_TO_SRGB, liftColorMidtones(swatch, offset)));
     let hsb: Vec3;
-    if (channel === 'hue') hsb = [h + deg(hueDegrees) * t, sat, b];
-    else if (channel === 'sat') hsb = [h, Math.max(0, sat * (1 + SAT_EFFECT * satRange * t)), b];
-    else hsb = [h, sat, Math.max(0, b * (1 + BRIGHT_EFFECT * sat * brightRange * t))];
+    if (channel === 'hue') hsb = [h + deg(offset), sat, b];
+    else if (channel === 'sat') hsb = [h, adjustSaturation([h, sat, b], offset, calibrated), b];
+    else hsb = [h, sat, Math.max(0, b * (1 + BRIGHT_EFFECT * sat * offset))];
     return toHex(linearSrgb(gamutMapHsb(hsb)));
   });
 }
@@ -317,7 +380,7 @@ export function colorEqualize(rgb: Float64Array, w: number, h: number, p: ColorE
     if (chroma > NORM_MIN) {
       hueC[k] = lookupGamut(luts.hue, x[0]);
       satC[k] = lookupGamut(luts.sat, x[0]);
-      brC[k] = x[1] * (lookupGamut(luts.bright, x[0]) - 1);
+      brC[k] = (luts.calibrated ? 1 : x[1]) * (lookupGamut(luts.bright, x[0]) - 1);
     } else {
       hueC[k] = 0; satC[k] = 1; brC[k] = 0;
     }
@@ -345,7 +408,8 @@ export function colorEqualize(rgb: Float64Array, w: number, h: number, p: ColorE
       const c0 = a0[k] * mu[k] + a1[k] * mv[k] + b0[k];
       const c1 = a2[k] * mu[k] + a3[k] * mv[k] + b1[k];
       satC[k] = 1 + (c0 - 1) * satWeight(sat[k] - satShift);
-      brC[k] = c1 * (1 - Math.min(Math.max(grad[k], 0), 1)) * satWeight(sat[k] - brightShift);
+      const brightWeight = luts.calibrated ? 1 : satWeight(sat[k] - brightShift);
+      brC[k] = c1 * (1 - Math.min(Math.max(grad[k], 0), 1)) * brightWeight;
     }
   }
 
@@ -353,8 +417,11 @@ export function colorEqualize(rgb: Float64Array, w: number, h: number, p: ColorE
   const out = new Float64Array(3 * n);
   for (let k = 0; k < n; k++) {
     const x = hsb[k];
-    const y: Vec3 = [x[0] + hueC[k], Math.max(0, x[1] * (1 + SAT_EFFECT * (satC[k] - 1))), Math.max(0, x[2] * (1 + BRIGHT_EFFECT * brC[k]))];
-    const o = hsbToRgb(gamutMapHsb(y));
+    const brightness = luts.calibrated ? x[2] : Math.max(0, x[2] * (1 + BRIGHT_EFFECT * brC[k]));
+    const y: Vec3 = [x[0] + hueC[k], x[1], brightness];
+    y[1] = adjustSaturation(y, satC[k] - 1, luts.calibrated);
+    const rgb = hsbToRgb(gamutMapHsb(y));
+    const o = luts.calibrated ? liftColorMidtones(rgb, brC[k]) : rgb;
     out[3 * k] = o[0]; out[3 * k + 1] = o[1]; out[3 * k + 2] = o[2];
   }
   return out;

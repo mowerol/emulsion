@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Catalogue adapters use the same parameter ranges and recipe writers as the standard panels.
-import { SLIDERS, COLOR_CHANNELS, defaultRecipe, resetSection, sliderApplies, sliderDefault, tidyColor, withSlider, type Recipe, type SectionId } from '../film/recipe';
+import { SLIDERS, COLOR_CHANNELS, defaultRecipe, resetSection, sliderApplies, sliderDefault, withColorValue, withSlider, type Recipe, type SectionId } from '../film/recipe';
 import { effectiveWb, type CameraWhites } from '../film/fujilooks';
 import { gradeDefault, gradeRange, gradeSoftRange, gradeValue, updateGrade, type GradeKey } from '../film/grading';
 import { CB_DEFAULTS } from '../engine/colorbalance';
@@ -66,8 +66,7 @@ const nodes = ['Red', 'Orange', 'Yellow', 'Green', 'Cyan', 'Blue', 'Lavender', '
 const hsl: WorkspaceSlider[] = COLOR_CHANNELS.flatMap(channel => nodes.map((name, i) => ({
   id: `hsl:${channel.key}:${i}`, label: `${name} ${channel.label.toLowerCase()}`, category: 'HSL', min: channel.min, max: channel.max, step: 1,
   value: (r: Recipe) => r.color?.[channel.key][i] ?? 0, fallback: () => 0,
-  set: (r: Recipe, v: number) => { const color = r.color ?? { hue: Array(8).fill(0), sat: Array(8).fill(0), bright: Array(8).fill(0) };
-    return { ...r, color: tidyColor({ ...color, [channel.key]: color[channel.key].map((n, k) => k === i ? v : n) }) }; }, format: signed,
+  set: (r: Recipe, v: number) => withColorValue(r, channel.key, i, v), format: signed,
 })));
 const noise: WorkspaceSlider[] = (['luma', 'chroma'] as const).map(key => ({
   id: `noise:${key}`, label: key === 'luma' ? 'Luminance noise reduction' : 'Colour noise reduction', category: 'Noise reduction', min: 0, max: 100, step: 1,

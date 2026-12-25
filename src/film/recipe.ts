@@ -143,27 +143,33 @@ export interface Recipe {
   retouchScales: RetouchScales;
 }
 
-/**
- * Eight values each, red to magenta (0 leaves it). Hue -120 to 120 is darktable's ±36° (0.3° a
- * step, HUE_MAX at HUE_DEGREES): a little past one neighbouring colour each way, a touch more
- * than Lightroom's HSL. Saturation ±100 is darktable's gain 1 ± SAT_RANGE: grey at -100 and twice
- * the saturation at +100 (darktable's full range triples it, and vivid colours meet the gamut
- * early and stop changing). Brightness ±100 is its gain 1 ± BRIGHT_RANGE, under a third of its
- * range, which at its ends turns vivid colours black.
- */
+/** Eight values per channel, red to magenta, with zero at rest. */
 export interface ColorAdjust {
+  /** Missing on existing edits and looks, which use the original slider response. */
+  version?: 2;
   hue: number[];
   sat: number[];
   bright: number[];
 }
 
-/** The Hue slider's end, and darktable's hue shift there in degrees. */
-export const HUE_MAX = 120;
-export const HUE_DEGREES = 36;
-/** darktable's saturation gain moves this far from 1 at Saturation ±100. */
-export const SAT_RANGE = 0.5;
-/** darktable's brightness gain moves this far from 1 at Brightness ±100. */
-export const BRIGHT_RANGE = 0.3;
+const HUE_MAX = 120;
+export const CURRENT_COLOR_VERSION = 2;
+const LEGACY_COLOR_RANGE = { hue: 36, sat: 0.5, bright: 0.3 };
+/**
+ * Displacement at full slider travel in darktable's units (degrees or gain from 1).
+ * See docs/research/hsl-response.md for the Capture One Basic chart measurements.
+ */
+const COLOR_RANGE = { hue: 24, sat: 0.8, bright: 1 };
+const DESATURATION_RANGE = 0.6;
+
+export type ColorChannel = keyof typeof COLOR_RANGE;
+
+export function colorSliderOffset(channel: ColorChannel, value: number, version: ColorAdjust['version']): number {
+  const calibrated = version === CURRENT_COLOR_VERSION;
+  const ranges = calibrated ? COLOR_RANGE : LEGACY_COLOR_RANGE;
+  const range = calibrated && channel === 'sat' && value < 0 ? DESATURATION_RANGE : ranges[channel];
+  return (value * range) / (channel === 'hue' ? HUE_MAX : 100);
+}
 
 export const COLOR_CHANNELS = [
   { key: 'hue', label: 'Hue', min: -HUE_MAX, max: HUE_MAX },
@@ -175,6 +181,13 @@ export const COLOR_CHANNELS = [
 export const tidyColor = (c: ColorAdjust | null): ColorAdjust | null =>
   c && [...c.hue, ...c.sat, ...c.bright].some((v) => v !== 0) ? c : null;
 
+/** An edit starts on the current response. Keep the saved response while the adjustment exists. */
+export function withColorValue(r: Recipe, channel: ColorChannel, index: number, value: number): Recipe {
+  const color = r.color ?? { version: CURRENT_COLOR_VERSION, hue: Array(8).fill(0), sat: Array(8).fill(0), bright: Array(8).fill(0) };
+  const values = color[channel].map((v, i) => i === index ? value : v);
+  return { ...r, color: tidyColor({ ...color, [channel]: values }) };
+}
+
 export function normalizeColor(input: unknown): ColorAdjust | null {
   if (!input || typeof input !== 'object') return null;
   const o = input as Record<string, unknown>;
@@ -183,7 +196,10 @@ export function normalizeColor(input: unknown): ColorAdjust | null {
       const x = Array.isArray(v) ? v[i] : 0;
       return typeof x === 'number' && Number.isFinite(x) ? clamp(x, lo, hi) : 0;
     });
-  return tidyColor({ hue: list(o.hue, -HUE_MAX, HUE_MAX), sat: list(o.sat, -100, 100), bright: list(o.bright, -100, 100) });
+  return tidyColor({
+    ...(o.version === CURRENT_COLOR_VERSION ? { version: CURRENT_COLOR_VERSION } : {}),
+    hue: list(o.hue, -HUE_MAX, HUE_MAX), sat: list(o.sat, -100, 100), bright: list(o.bright, -100, 100),
+  });
 }
 
 export type SliderKey = Exclude<keyof Recipe, 'filmVersion' | 'scanSharpening' | 'filmEdges' | 'filmSoftness' | 'grainType' | 'grainSeed' | 'toneVersions' | 'halationVersion' | 'glowVersion' | 'glowFilter' | 'noiseReduction' | 'profiledDenoise' | 'v' | 'lookEnabled' | 'stock' | 'pack' | 'lookBlend' | 'push' | 'scanner' | 'scannerFromLook' | 'curve' | 'wb' | 'crop' | 'color' | 'grading' | 'lens' | 'transform' | 'masks' | 'retouch' | 'retouchScales' | 'lookSnapshot'>;

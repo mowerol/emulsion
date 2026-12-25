@@ -54,7 +54,7 @@ import { amountScales, scales, regionFineScales, isRegionCoarse } from './equali
 import { usmKernel, usmParams, type UsmParams } from './usm';
 import { SCAN_USM_AMOUNT, scanUsmKernel, scanUsmSigma } from './scanusm';
 import { DEFAULTS as CE, SAT_SHIFT, WHITE, colorEqLuts, pixelUvl, type ColorEqLuts, type ColorEqParams } from './colorequal';
-import { BRIGHT_RANGE, HUE_DEGREES, HUE_MAX, SAT_RANGE, filmStructureOf, type ColorAdjust } from '../film/recipe';
+import { colorSliderOffset, CURRENT_COLOR_VERSION, filmStructureOf, type ColorAdjust } from '../film/recipe';
 import { autoContrast, borderFor, gaussian1d, iterationsFor, kernelFor, TILE } from './capture';
 import { columnMajor, invert3 } from './color';
 import type { Mat3, Vec3 } from '../film/stocks';
@@ -2325,6 +2325,7 @@ export class Engine {
       uKh: kh.v, uKhHalf: kh.half, uKp: kp.v, uKpHalf: kp.half, uKs: ks.v, uKsHalf: ks.half, uKb: kb.v, uKbHalf: kb.half,
       uCeHue: Array.from(luts.hue), uCeSat: Array.from(luts.sat), uCeBright: Array.from(luts.bright),
       uCeShift: [SAT_SHIFT, brightShift, 4 * Math.sqrt(luts.maxBrightness) * roi * roi, WHITE],
+      uCeCalibrated: luts.calibrated ? 1 : 0,
     };
     const step = (mode: number, to: Target, ...from: Target[]) => {
       // Every input unit is rebound: a target still bound from an earlier step would make a feedback loop.
@@ -4529,7 +4530,12 @@ export class Engine {
 }
 
 /** A recipe's colour adjustment (percent and degrees) as darktable's color equalizer parameters. */
-export const colorEqParams = (c: ColorAdjust): ColorEqParams => ({ hue: c.hue.map((v) => (v * HUE_DEGREES) / HUE_MAX), sat: c.sat.map((v) => 1 + (SAT_RANGE * v) / 100), bright: c.bright.map((v) => 1 + (BRIGHT_RANGE * v) / 100) });
+export const colorEqParams = (c: ColorAdjust): ColorEqParams => ({
+  hue: c.hue.map(v => colorSliderOffset('hue', v, c.version)),
+  sat: c.sat.map(v => 1 + colorSliderOffset('sat', v, c.version)),
+  bright: c.bright.map(v => 1 + colorSliderOffset('bright', v, c.version)),
+  calibrated: c.version === CURRENT_COLOR_VERSION,
+});
 
 /** A recipe's look LUT: null when its pack has none for the stock, or until it has loaded. */
 export function lookLut(recipe: Recipe): LoadedLut | null {
