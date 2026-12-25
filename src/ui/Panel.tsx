@@ -17,7 +17,7 @@ import { CameraColourWarning } from './CameraProfile';
 import { TransformControls, transformSummary } from './TransformControls';
 import { LensControls } from './LensControls';
 import { ColourGradingControls } from './ColourGrading';
-import { BRIGHT_RANGE, COLOR_CHANNELS, DEFAULT_STOCK, HUE_DEGREES, SAT_RANGE, SLIDER, SLIDERS, defaultRecipe, filmGrainReference, glowFilterOf, grainTypeOf, withGlowFilter, sliderApplies, uneditedRecipe, normalizeRecipe, tidyColor, type ColorAdjust, resetAdjustments, resetSection, sectionChanged, sliderDefault, withSettingsFrom, withSlider, type Recipe, type SectionId, type SliderDef } from '../film/recipe';
+import { COLOR_CHANNELS, CURRENT_COLOR_VERSION, DEFAULT_STOCK, SLIDER, SLIDERS, defaultRecipe, filmGrainReference, glowFilterOf, grainTypeOf, withGlowFilter, sliderApplies, uneditedRecipe, normalizeRecipe, withColorValue, type ColorAdjust, resetAdjustments, resetSection, sectionChanged, sliderDefault, withSettingsFrom, withSlider, type Recipe, type SectionId, type SliderDef } from '../film/recipe';
 import type { ScannerId } from '../film/scanners';
 import { ScannerFinishControls } from './ScannerFinish';
 import { FILM_STOCK, filmAmountFor } from '../engine/filmgrain';
@@ -153,9 +153,9 @@ const COLOR_NODES = [
 
 /** darktable's slider gradients, as CSS, made once per channel and colour. */
 const gradients = new Map<string, string>();
-const trackFor = (channel: 'hue' | 'sat' | 'bright', node: number) => {
-  const key = `${channel}${node}`;
-  if (!gradients.has(key)) gradients.set(key, `linear-gradient(to right, ${sliderGradient(channel, node, HUE_DEGREES, BRIGHT_RANGE, SAT_RANGE).join(', ')})`);
+const trackFor = (channel: ColorChannel, node: number, version: ColorAdjust['version']) => {
+  const key = `${channel}:${node}:${version ?? 1}`;
+  if (!gradients.has(key)) gradients.set(key, `linear-gradient(to right, ${sliderGradient(channel, node, version).join(', ')})`);
   return gradients.get(key)!;
 };
 
@@ -166,14 +166,10 @@ type ColorChannel = (typeof COLOR_CHANNELS)[number]['key'];
 /** Colour: hue, saturation and brightness for each of the eight colours, one channel at a time or all three (Lightroom's All). */
 function ColorControls({ recipe, visibleControls }: { recipe: Recipe; visibleControls?: string[] }) {
   const [view, setView] = useState<ColorChannel | 'all'>('sat');
-  const color: ColorAdjust = recipe.color ?? { hue: new Array(8).fill(0), sat: new Array(8).fill(0), bright: new Array(8).fill(0) };
+  const color = recipe.color;
+  const version = color ? color.version : CURRENT_COLOR_VERSION;
   const set = (channel: ColorChannel, i: number, v: number) =>
-    editActive((r) => {
-      const base = r ?? defaultRecipe();
-      const c = base.color ?? color;
-      const next = { ...c, [channel]: c[channel].map((x, k) => (k === i ? v : x)) };
-      return { ...base, color: tidyColor(next) };
-    });
+    editActive(r => withColorValue(r ?? defaultRecipe(), channel, i, v));
   const sliders = (channel: ColorChannel) => {
     const def = COLOR_CHANNELS.find((c) => c.key === channel)!;
     return (
@@ -181,9 +177,9 @@ function ColorControls({ recipe, visibleControls }: { recipe: Recipe; visibleCon
         {COLOR_NODES.map((n, i) => {
           if (visibleControls && !visibleControls.includes(`hsl:${channel}:${i}`)) return null;
           const id = `color-${channel}-${i}`;
-          const v = color[channel][i];
+          const v = color?.[channel][i] ?? 0;
           return (
-            <div className="slider" key={id} style={{ ['--track' as string]: trackFor(channel, i) }}>
+            <div className="slider" key={id} style={{ ['--track' as string]: trackFor(channel, i, version) }}>
               <label htmlFor={id} onDoubleClick={() => set(channel, i, 0)} title="Double-click the name or the handle to reset">
                 <span className="color-dot" style={{ background: n.swatch }} />
                 {n.name}
