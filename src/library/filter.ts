@@ -9,7 +9,7 @@ import type { Recipe } from '../film/recipe';
 import { LABELS, type Flag, type Label } from './marks';
 import { hasKeywordPath, tidyPath, type PhotoMeta } from './meta';
 import { camera, photoCamera } from './cameras';
-import { fileType, ISO_COMPARISONS, learnFixedLenses, matchesFocal, matchesIso, photoLens, sameLens, type IsoComparison } from './capture';
+import { fileType, ISO_COMPARISONS, learnFixedLenses, matchesFocal, matchesIso, photoLens, sameLens, type FocalBasis, type IsoComparison } from './capture';
 
 /** A flag state to show: picked, rejected, or `none` for unflagged. */
 export type FlagFilter = Flag | 'none';
@@ -69,6 +69,7 @@ export interface Filter {
   lens: string;
   /** Show photos at this focal length (`27`) or in this band (`16-24`, `200-`); empty shows any. */
   focal: string;
+  focalBasis: FocalBasis;
   /** The ISO to compare with; 0 shows any. */
   iso: number;
   isoComparison: IsoComparison;
@@ -76,7 +77,7 @@ export interface Filter {
   fileType: string;
 }
 
-export const NO_FILTER: Filter = { edit: 'all', rating: 0, ratingComparison: '>=', flags: [], labels: [], keyword: '', camera: '', lens: '', focal: '', iso: 0, isoComparison: '>=', fileType: '' };
+export const NO_FILTER: Filter = { edit: 'all', rating: 0, ratingComparison: '>=', flags: [], labels: [], keyword: '', camera: '', lens: '', focal: '', focalBasis: 'lens', iso: 0, isoComparison: '>=', fileType: '' };
 
 type Filterable = { recipe: Recipe | null; rating: number; label: Label | null; flag: Flag | null; meta?: PhotoMeta } & Parameters<typeof photoLens>[0];
 
@@ -93,7 +94,7 @@ export function passes(p: Filterable, f: Filter): boolean {
   if (f.keyword && !hasKeywordPath(p.meta, f.keyword)) return false;
   if (f.camera && photoCamera(p)?.key !== camera(f.camera).key) return false;
   if (f.lens) { const lens = photoLens(p); if (!lens || !sameLens(lens, f.lens)) return false; }
-  if (f.focal && !matchesFocal(p, f.focal)) return false;
+  if (f.focal && !matchesFocal(p, f.focal, f.focalBasis)) return false;
   if (f.iso && !matchesIso(p, f.isoComparison, f.iso)) return false;
   if (f.fileType && fileType(p) !== f.fileType) return false;
   return true;
@@ -152,5 +153,5 @@ export function normalizeFilter(v: unknown): Filter {
   const isoComparison = ISO_COMPARISONS.find(c => c.value === o.isoComparison)?.value ?? '>=';
   const focal = /^\d+(\.\d+)?(-(\d+(\.\d+)?)?)?$/.test(text(o.focal)) ? text(o.focal) : '';
   return { edit, rating, ratingComparison, flags, labels, keyword, camera: cameraName ? camera(cameraName).name : '',
-    lens: text(o.lens), focal, iso, isoComparison, fileType: text(o.fileType) };
+    lens: text(o.lens), focal, focalBasis: o.focalBasis === 'equivalent' ? 'equivalent' : 'lens', iso, isoComparison, fileType: text(o.fileType) };
 }

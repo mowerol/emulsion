@@ -148,6 +148,20 @@ describe('capture filters', () => {
     expect(shown({ focal: '16-24' })).toEqual([2]);
     expect(shown({ focal: '200-' })).toEqual([]);
   });
+  it('applies equivalent filters across sensor sizes, including bands and older saved filters', () => {
+    const frames = [
+      shot('/om.orf', { camera: 'Olympus OM-3', focalLength: 25 }),
+      shot('/nikon.jpg', { camera: 'Nikon Z 6', focalLength: 50, focalLength35: 50 }),
+      shot('/fuji.raf', { focalLength: 23, focalLength35: 35 }),
+      shot('/other.jpg', { camera: 'Unlisted camera', focalLength: 50 }),
+    ];
+    const equivalent = normalizeFilter({ focal: '50', focalBasis: 'equivalent' });
+    expect(frames.map(p => passes(p, equivalent))).toEqual([true, true, false, false]);
+    expect(frames.map(p => passes(p, { ...equivalent, focal: '35-50' }))).toEqual([false, false, true, false]);
+    expect(frames.map(p => passes(p, normalizeFilter({ focal: '50' })))).toEqual([false, true, false, true]);
+    expect(normalizeFilter({ focalBasis: 'equivalent' }).focalBasis).toBe('equivalent');
+    expect(isFiltering(normalizeFilter({ focalBasis: 'equivalent' }))).toBe(false);
+  });
   it('compares ISO', () => {
     expect(shown({ iso: 640, isoComparison: '>=' })).toEqual([0, 1]);
     expect(shown({ iso: 640, isoComparison: '<=' })).toEqual([0, 2]);

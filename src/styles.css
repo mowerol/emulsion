@@ -2403,10 +2403,14 @@ body:has(.topbar-library) { min-width: 960px; }
 .metadata-menu button:focus-visible { outline: 0; background: var(--hover); color: var(--text); }
 /* The ISO menu's comparison, above its values. */
 .metadata-menu-header { padding: 2px 2px 4px; }
+.metadata-menu-header:has(.metadata-focal-basis) { position: sticky; top: -4px; z-index: 1; background: var(--pop); }
 .metadata-comparison { display: grid; grid-auto-columns: minmax(0, 1fr); grid-auto-flow: column; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
 .metadata-menu .metadata-comparison button { justify-content: center; gap: 0; padding: 4px 6px; border-left: 1px solid var(--line); border-radius: 0; color: var(--muted); font-weight: 600; }
 .metadata-menu .metadata-comparison button:first-child { border-left: 0; }
 .metadata-menu .metadata-comparison button[aria-pressed=true] { background: var(--sel); color: var(--text); }
+.metadata-menu .metadata-focal-basis button[aria-pressed=false],
+.metadata-menu:has(.metadata-focal-basis) .metadata-empty { color: var(--text3); }
+.metadata-menu .metadata-focal-basis button:focus-visible { outline: 2px solid var(--text2); outline-offset: -2px; }
 /* A group's name in a menu (a camera above its lenses), after a little space. */
 .metadata-heading { flex: none; padding: 10px 10px 3px; color: var(--muted); font-size: 11px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .menu-sep + .metadata-heading { padding-top: 4px; }
