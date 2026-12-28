@@ -6,7 +6,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as Rea
 import { Aperture, Camera, Check, ChevronDown, FileImage, Gauge, Ruler, SlidersHorizontal, Tag, X } from 'lucide-react';
 import { setFilter, sourcePhotos, useApp } from '../library/store';
 import { camera, cameraCounts } from '../library/cameras';
-import { fileTypeCounts, focalCounts, focalLabel, ISO_COMPARISONS, isoCounts, lensCounts, sameLens, builtInLens, type Count } from '../library/capture';
+import { fileTypeCounts, focalCounts, focalLabel, ISO_COMPARISONS, isoCounts, lensCounts, sameLens, builtInLens, type Count, type FocalBasis } from '../library/capture';
 import { keywordPaths } from '../library/keywords';
 import { keywordName } from '../library/meta';
 import { metadataFilters, type Filter } from '../library/filter';
@@ -28,6 +28,11 @@ export function MetadataToggle() {
   </button>;
 }
 
+const FOCAL_BASES = [
+  { value: 'lens', label: 'Lens mm', name: 'Lens focal length' },
+  { value: 'equivalent', label: 'Full-frame eq.', name: 'Full-frame equivalent' },
+] as const;
+const focalText = (f: Filter) => f.focalBasis === 'equivalent' ? `${focalLabel(f.focal)} eq.` : focalLabel(f.focal);
 const isoText = (f: Filter) => `ISO ${ISO_COMPARISONS.find(c => c.value === f.isoComparison)!.symbol} ${f.iso}`;
 
 /** What each set metadata filter reads as, for the Images pane's folded chips. */
@@ -39,7 +44,7 @@ function setFields(f: Filter): { key: string; icon: ReactNode; text: string; tit
   return [
     f.camera && { key: 'camera', icon: icon(Camera), text: camera(f.camera).name, title: `Camera: ${camera(f.camera).name}`, clear: { camera: '' } },
     f.lens && { key: 'lens', icon: icon(Aperture), text: f.lens, title: `Lens: ${f.lens}`, clear: { lens: '' } },
-    f.focal && { key: 'focal', icon: icon(Ruler), text: focalLabel(f.focal), title: `Focal length: ${focalLabel(f.focal)}`, clear: { focal: '' } },
+    f.focal && { key: 'focal', icon: icon(Ruler), text: focalText(f), title: `Focal length: ${focalText(f)}`, clear: { focal: '' } },
     f.iso && { key: 'iso', icon: icon(Gauge), text: isoText(f), title: isoText(f), clear: { iso: 0 } },
     f.fileType && { key: 'fileType', icon: icon(FileImage), text: f.fileType, title: `File type: ${f.fileType}`, clear: { fileType: '' } },
     f.keyword && { key: 'keyword', icon: icon(Tag), text: keywordName(f.keyword), title: `Keyword: ${f.keyword.split('|').join(' › ')}`, clear: { keyword: '' } },
@@ -69,7 +74,8 @@ export function MetadataBar() {
   // Stable arrays while what they count stays the same, so a mark or an edit doesn't re-render the row.
   const cameras = useApp(s => cameraCounts(sourcePhotos(s)));
   const lenses = useApp(s => lensCounts(sourcePhotos(s)));
-  const focals = useApp(s => focalCounts(sourcePhotos(s)));
+  const focals = useApp(s => focalCounts(sourcePhotos(s), s.filter.focalBasis));
+  const sourceSize = useApp(s => sourcePhotos(s).length);
   const isos = useApp(s => isoCounts(sourcePhotos(s), s.filter.isoComparison));
   const types = useApp(s => fileTypeCounts(sourcePhotos(s)));
   const keywords = useApp(s => keywordPaths(sourcePhotos(s)));
@@ -88,6 +94,11 @@ export function MetadataBar() {
   const keywordOptions: Option[] = keywords.map(k => ({ value: k, label: keywordName(k), depth: k.split('|').length - 1 }));
   if (filter.keyword && !keywords.some(k => k.toLowerCase() === filter.keyword.toLowerCase())) keywordOptions.unshift({ value: filter.keyword, label: keywordName(filter.keyword), depth: 0 });
   const comparison = ISO_COMPARISONS.find(c => c.value === filter.isoComparison)!;
+  const equivalent = filter.focalBasis === 'equivalent';
+  const missingEquivalents = equivalent ? sourceSize - focals.reduce((sum, c) => sum + c.photos, 0) : 0;
+  const setFocalBasis = (focalBasis: FocalBasis) => {
+    if (focalBasis !== filter.focalBasis) setFilter({ focalBasis, focal: '' });
+  };
 
   return <div className="crop-bar metadata-bar" id={ROW_ID} role="toolbar" aria-label="Metadata filters">
     <Picker field="Camera" any="Any camera" empty="No camera recorded in these photos" value={filter.camera} options={cameraOptions}
@@ -95,8 +106,15 @@ export function MetadataBar() {
     <Picker field="Lens" any="Any lens" empty={chosenCamera ? `No lens recorded for the ${chosenCamera.name}` : 'No lens recorded in these photos'}
       value={filter.lens} chosenLabel={filter.lens || undefined} options={lensOptions}
       onChange={lens => setFilter({ lens })} />
-    <Picker field="Focal length" any="Any focal length" empty="No focal length recorded in these photos" value={filter.focal}
-      options={kept(options(focals), filter.focal, focalLabel(filter.focal))} onChange={focal => setFilter({ focal })} />
+    <Picker field="Focal length" any="Any focal length" value={filter.focal}
+      empty={equivalent ? 'No full-frame equivalents available in these photos' : 'No focal length recorded in these photos'}
+      chosenLabel={equivalent ? (filter.focal ? focalText(filter) : 'Any · FF eq.') : undefined}
+      options={kept(options(focals), filter.focal, focalLabel(filter.focal))} onChange={focal => setFilter({ focal })}
+      header={<span className="metadata-comparison metadata-focal-basis" role="group" aria-label="Focal length basis">
+        {FOCAL_BASES.map(basis => <button key={basis.value} type="button" aria-label={basis.name} aria-pressed={basis.value === filter.focalBasis}
+          onClick={() => setFocalBasis(basis.value)}>{basis.label}</button>)}
+      </span>}
+      note={missingEquivalents > 0 && focals.length ? `${missingEquivalents.toLocaleString()} ${missingEquivalents === 1 ? 'photo' : 'photos'} without an equivalent` : undefined} />
     <Picker field="ISO" any="Any ISO" empty="No ISO recorded in these photos" value={filter.iso ? String(filter.iso) : ''}
       chosenLabel={filter.iso ? `${comparison.symbol} ${filter.iso}` : undefined}
       options={kept(options(isos), filter.iso ? String(filter.iso) : '', String(filter.iso))} onChange={iso => setFilter({ iso: Number(iso) || 0 })}
@@ -118,12 +136,13 @@ interface Option {
 }
 
 /** One field: its name, the chosen value (or Any), a menu of the values to choose and a clear button. */
-function Picker({ field, any, empty, value, options, onChange, chosenLabel, header }: {
+function Picker({ field, any, empty, value, options, onChange, chosenLabel, header, note }: {
   field: string; any: string; empty: string; value: string; options: Option[]; onChange: (value: string) => void;
   /** What the picker shows for the chosen value, when not its option's label. */
   chosenLabel?: string;
-  /** Controls at the top of the menu (the ISO comparison). */
+  /** Controls at the top of the menu, such as the ISO comparison. */
   header?: ReactNode;
+  note?: string;
 }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -184,6 +203,7 @@ function Picker({ field, any, empty, value, options, onChange, chosenLabel, head
           </span>
         </button>,
       ]) : <p className="metadata-empty">{empty}</p>}
+      {note && <p className="metadata-empty">{note}</p>}
     </div>}
   </div>;
 }

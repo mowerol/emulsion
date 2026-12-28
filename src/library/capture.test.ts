@@ -44,6 +44,22 @@ describe('focal lengths', () => {
       { value: '50', label: '50 mm', photos: 1 },
     ]);
   });
+  it('counts the same equivalent across formats and uses a known crop factor when the tag is missing', () => {
+    const photos = [
+      shot({ camera: 'Olympus OM-3', focalLength: 25 }),
+      shot({ camera: 'Nikon Z 6', focalLength: 50, focalLength35: 50 }),
+      shot({ camera: 'OM Digital Solutions OM-3', focalLength: 25, focalLength35: 100 }),
+      shot({ camera: 'Panasonic DMC-LX3', focalLength: 5.1 }),
+      shot({ camera: 'Unlisted camera', focalLength: 50, focalLength35: Infinity }),
+    ];
+    expect(countFocals(photos, 'equivalent')).toEqual([
+      { value: '24', label: '24 mm', photos: 1 },
+      { value: '50', label: '50 mm', photos: 2 },
+      { value: '100', label: '100 mm', photos: 1 },
+    ]);
+    expect(countFocals(photos).find(c => c.value === '25')?.label).toBe('25 mm');
+    expect(countFocals(photos).find(c => c.value === '50')?.label).toBe('50 mm');
+  });
   it('groups many lengths (zooms) into bands', () => {
     const lengths = [12, 14, 18, 20, 23, 25, 28, 33, 40, 45, 50, 70, 300];
     expect(countFocals(lengths.map(focalLength => shot({ focalLength })))).toEqual([
@@ -54,6 +70,8 @@ describe('focal lengths', () => {
       { value: '50-85', label: '50–84 mm', photos: 2 },
       { value: '200-', label: '200 mm and over', photos: 1 },
     ]);
+    expect(countFocals(lengths.map(focalLength35 => shot({ focalLength: 5, focalLength35 })), 'equivalent'))
+      .toEqual(countFocals(lengths.map(focalLength => shot({ focalLength }))));
     expect(focalLabel('85-135')).toBe('85–134 mm');
   });
 });

@@ -69,11 +69,35 @@ export function photoLens(p: HasCapture): string | null {
 
 // ---------- Focal length ----------
 
+export type FocalBasis = 'lens' | 'equivalent';
+
+const positiveLength = (value: number | null | undefined): value is number =>
+  typeof value === 'number' && Number.isFinite(value) && value > 0;
+
+// Nominal crop factors for cameras whose files may omit a 35 mm equivalent. Use the camera's
+// recorded value first so its aspect mode or digital crop wins over the nominal sensor factor.
+const NOMINAL_CROP_FACTORS = new Map([
+  ['om system om-3', 2], // https://explore.omsystem.com/gb/en/om-3-body
+  ['olympus e-300', 2], // https://www.olympus.co.jp/jp/news/2004b/nr040928e300spj.html
+  ['panasonic dmc-lx3', 4.7], // https://help.na.panasonic.com/wp-content/uploads/2023/02/DMCLX3_VQT1T27_ENG.pdf#page=146
+  ['nikon d4', 1], // https://www.nikonusa.com/p/d4/25482/overview
+]);
+
+function equivalentFocal(p: HasCapture): number | null {
+  const reported = p.capture?.focalLength35;
+  if (positiveLength(reported)) return reported;
+  const lens = p.capture?.focalLength;
+  if (!positiveLength(lens)) return null;
+  const c = photoCamera(p);
+  const factor = c && NOMINAL_CROP_FACTORS.get(c.name.toLowerCase());
+  return factor ? lens * factor : null;
+}
+
 /** A photo's focal length in mm: whole millimetres, tenths below 10 mm (compacts), else null. */
-export function photoFocal(p: HasCapture): number | null {
-  const f = p.capture?.focalLength;
-  if (!f || !(f > 0)) return null;
-  return f < 10 ? Math.round(f * 10) / 10 : Math.round(f);
+export function photoFocal(p: HasCapture, basis: FocalBasis = 'lens'): number | null {
+  const f = basis === 'equivalent' ? equivalentFocal(p) : p.capture?.focalLength;
+  if (!positiveLength(f)) return null;
+  return (f < 10 ? Math.round(f * 10) / 10 : Math.round(f)) || null;
 }
 
 /** Band edges in mm, where the focal-length menu groups more than MAX_EXACT values. */
@@ -90,8 +114,8 @@ function parseFocal(value: string): FocalRange | null {
   return value && Number.isFinite(exact) && exact > 0 ? { exact } : null;
 }
 
-export function matchesFocal(p: HasCapture, value: string): boolean {
-  const range = parseFocal(value), f = photoFocal(p);
+export function matchesFocal(p: HasCapture, value: string, basis: FocalBasis = 'lens'): boolean {
+  const range = parseFocal(value), f = photoFocal(p, basis);
   if (!range || f === null) return false;
   return 'exact' in range ? f === range.exact : f >= range.lo && f < range.hi;
 }
@@ -109,23 +133,23 @@ export function focalLabel(value: string): string {
 }
 
 /** The focal lengths of `photos` with counts: each length, or bands when there are many (zooms). */
-export function countFocals(photos: HasCapture[]): Count[] {
-  const by = new Map<number, { photos: number; eq: Set<number> }>();
+export function countFocals(photos: HasCapture[], basis: FocalBasis = 'lens'): Count[] {
+  const by = new Map<number, { photos: number; equivalent: number | null }>();
   for (const p of photos) {
-    const f = photoFocal(p);
+    const f = photoFocal(p, basis);
     if (f === null) continue;
-    const had = by.get(f) ?? { photos: 0, eq: new Set<number>() };
-    had.photos++;
-    const eq = p.capture?.focalLength35;
-    if (eq && eq > 0) had.eq.add(Math.round(eq));
-    by.set(f, had);
+    const equivalent = basis === 'lens' ? photoFocal(p, 'equivalent') : null;
+    const had = by.get(f);
+    if (had) {
+      had.photos++;
+      if (had.equivalent !== equivalent) had.equivalent = null;
+    } else by.set(f, { photos: 1, equivalent });
   }
   const lengths = [...by.keys()].sort((a, b) => a - b);
   if (lengths.length <= MAX_EXACT) return lengths.map(f => {
-    const { photos: n, eq } = by.get(f)!;
-    // The 35 mm equivalent when every photo at this length agrees on it (one sensor size).
-    const [only] = eq;
-    return { value: String(f), label: eq.size === 1 && only !== f ? `${mm(f)} · ${only} mm eq.` : mm(f), photos: n };
+    const { photos: n, equivalent } = by.get(f)!;
+    const label = equivalent !== null && equivalent !== f ? `${mm(f)} · ${mm(equivalent)} eq.` : mm(f);
+    return { value: String(f), label, photos: n };
   });
   return BANDS.flatMap((lo, i) => {
     const hi = BANDS[i + 1] ?? Infinity;
@@ -233,7 +257,11 @@ function stable(count: (photos: Photo[]) => Count[]) {
 }
 
 export const lensCounts = stable(countLenses);
-export const focalCounts = stable(countFocals);
+const focalCounters = {
+  lens: stable(countFocals),
+  equivalent: stable(photos => countFocals(photos, 'equivalent')),
+};
+export const focalCounts = (photos: Photo[], basis: FocalBasis) => focalCounters[basis](photos);
 export const fileTypeCounts = stable(photos => countBy(photos, fileType));
 const isoCounters = Object.fromEntries(ISO_COMPARISONS.map(c => [c.value, stable(photos => countIsos(photos, c.value))])) as Record<IsoComparison, (photos: Photo[]) => Count[]>;
 export const isoCounts = (photos: Photo[], comparison: IsoComparison) => isoCounters[comparison](photos);
