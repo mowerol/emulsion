@@ -53,7 +53,7 @@ import { AdaptiveToneGpu } from './adaptivetonegpu';
 import { ANALYSIS_MAX, SQRT_EPS, ambientLight, minTransmission, windows } from './dehaze';
 import { GAMMAS, LOG_GAMMAS, clarityScale, levelSize, numLevels } from './locallaplacian';
 import { amountScales, scales, regionFineScales, isRegionCoarse } from './equalizer';
-import { usmKernel, usmParams, type UsmParams } from './usm';
+import { usmAtScale, usmKernel, usmParams, type UsmParams } from './usm';
 import { SCAN_USM_AMOUNT, scanUsmKernel, scanUsmSigma } from './scanusm';
 import { DEFAULTS as CE, SAT_SHIFT, WHITE, colorEqLuts, pixelUvl, type ColorEqLuts, type ColorEqParams } from './colorequal';
 import { colorSliderOffset, CURRENT_COLOR_VERSION, filmStructureOf, type ColorAdjust } from '../film/recipe';
@@ -2437,7 +2437,7 @@ export class Engine {
   probeUsm(L: Float32Array, w: number, h: number, p: UsmParams, scale = 1): { delta: Float32Array; mask: Float32Array } {
     const gl = this.gpu.gl;
     this.L.usmMade = null;
-    const out = this.usmMap(w, h, p, usmKernel(p.radius * scale), (t) => {
+    const out = this.usmMap(w, h, usmAtScale(p, scale), usmKernel(p.radius * scale), (t) => {
       const rgba = new Float32Array(w * h * 4);
       L.forEach((v, k) => (rgba[4 * k] = v));
       this.gpu.scratch();
@@ -3712,12 +3712,13 @@ export class Engine {
       this.eqTargets(src.w, src.h);
     }
     // Sharpening needs 32-bit targets, and a radius RawTherapee would blur at this size.
-    const usmP = usmParams(recipe?.sharpen ?? 0, recipe?.sharpenRadius ?? 0.5, recipe?.sharpenMasking ?? 0, recipe?.sharpenVersion);
+    const usmFull = usmParams(recipe?.sharpen ?? 0, recipe?.sharpenRadius ?? 0.5, recipe?.sharpenMasking ?? 0, recipe?.sharpenVersion);
     // A live whole-photo stand-in must still show a sharpening change when its preview
     // texels are too coarse for the sensor-pixel kernel. The finished pipe keeps its radius.
     const usmScale = opts.products && opts.live
       ? Math.max(pxScale(src), Math.min(1, displayDensity(...(opts.shown ?? [opts.width, opts.height]), view, { ...FULL, ...frame }, src.fullW, src.fullH)))
       : pxScale(src);
+    const usmP = usmAtScale(usmFull, usmScale);
     const usmKern = usmKernel(usmP.radius * usmScale);
     const usmOn = !picking && passes.usm && g.hdr && g.float32 && usmKern.length > 1;
     if (usmOn && !directPreview && src.w * src.h <= this.spatialTilePixels) {

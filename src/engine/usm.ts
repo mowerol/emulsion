@@ -23,6 +23,16 @@
 // RawTherapee's contrast mask missed the share of sharpening kept by 17 points RMS at its best scale, and the per-pixel threshold left
 // twice the error on photos (p95 0.97 against 0.45 L*). One fitted value: MASK_RANGE.
 // Edits saved before it keep RawTherapee's mask.
+//
+// Masking follows Radius (sharpenVersion 3). Deviation: darktable's threshold is the same at every
+// radius, but a finer blur leaves much smaller differences, so one threshold that suits radius 1.2
+// masks nearly everything at 0.5. The threshold is scaled by how strongly the radius responds to a
+// natural image, whose amplitude spectrum falls as 1 / f^1.2 (Tolhurst, Tadmor and Chao, "Amplitude
+// spectra of natural images", Ophthalmic and Physiological Optics 12(2), 1992), relative to
+// MASK_RADIUS, the blur MASK_RANGE was measured at. Nothing is fitted. Why: against the same raw
+// exports, the share kept over the whole slider missed by 34 points RMS at radius 0.5 and 13 at 0.8
+// with the fixed threshold, and by 10 and 7 with this. The radius is taken at the source's scale, so
+// a reduced preview masks about as the full size does.
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // Reference implementation of Sharpening: RawTherapee's unsharp mask on the
@@ -41,6 +51,10 @@ export const UPPER_BOUND = 2000;
 
 /** Masking 100's threshold, in L*. Fitted (see the header); darktable's own default is 0.5. */
 export const MASK_RANGE = 4.2;
+/** The radius at which Masking 100 is MASK_RANGE: the reference developer's measured blur at its default radius. */
+export const MASK_RADIUS = 1.19;
+/** How fast natural images' amplitude falls with frequency (Tolhurst, Tadmor and Chao 1992). */
+const SPECTRUM_SLOPE = 1.2;
 
 export interface UsmParams {
   /** RawTherapee's amount, percent (200 is its default). */
@@ -51,11 +65,13 @@ export interface UsmParams {
   contrast: number;
   /** The neighbourhood threshold in L*, in place of the contrast mask; 0 sharpens everywhere. */
   threshold?: number;
+  /** `threshold` is for MASK_RADIUS and still has to follow the radius (`usmAtScale`). */
+  followsRadius?: true;
 }
 
 /** The slider values to the parameters. `version` is the recipe's sharpenVersion: absent keeps RawTherapee's contrast mask. */
-export const usmParams = (sharpen: number, radius: number, masking: number, version?: 2): UsmParams => version === 2
-  ? { amount: sharpen * 10, radius, contrast: 0, threshold: (masking / 100) * MASK_RANGE }
+export const usmParams = (sharpen: number, radius: number, masking: number, version?: 2 | 3): UsmParams => version
+  ? { amount: sharpen * 10, radius, contrast: 0, threshold: (masking / 100) * MASK_RANGE, ...(version === 3 ? { followsRadius: true } : {}) }
   : { amount: sharpen * 10, radius, contrast: masking * 2 };
 
 /**
@@ -86,6 +102,28 @@ export function usmKernel(sigma: number): number[] {
   return gaussian1d(sigma);
 }
 
+/** The RMS an image with a natural spectrum has left after its blur by `sigma` is taken away (arbitrary units). */
+function naturalDetail(sigma: number): number {
+  const k = usmKernel(sigma), c = (k.length - 1) / 2, n = 48;
+  const f = Array.from({ length: n }, (_, i) => ((i + 0.5) / n) * Math.PI);
+  const pass = f.map((w) => k.reduce((s, v, i) => s + v * Math.cos((i - c) * w), 0));
+  let power = 0;
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) power += (1 - pass[i] * pass[j]) ** 2 * (f[i] ** 2 + f[j] ** 2) ** -SPECTRUM_SLOPE;
+  return Math.sqrt(power);
+}
+const REFERENCE_DETAIL = naturalDetail(MASK_RADIUS);
+
+/** How strong detail is at `sigma` compared with MASK_RADIUS; what Masking's threshold is multiplied by. */
+export const detailAtRadius = (sigma: number) => naturalDetail(sigma) / REFERENCE_DETAIL;
+
+/** The parameters for a source at `scale` of the full resolution, with the threshold for the radius there. */
+export function usmAtScale({ followsRadius, ...p }: UsmParams, scale: number): UsmParams {
+  return followsRadius && p.threshold ? { ...p, threshold: p.threshold * detailAtRadius(p.radius * scale) } : p;
+}
+
+/** The Masking that, following the radius, gives a sharpenVersion 2 edit the threshold it had (it can pass 100). */
+export const maskingFollowingRadius = (masking: number, radius: number) => masking / detailAtRadius(radius);
+
 const at = (p: Plane, i: number, j: number) => p.data[Math.min(Math.max(j, 0), p.h - 1) * p.w + Math.min(Math.max(i, 0), p.w - 1)];
 
 function blur(p: Plane, k: number[]): Plane {
@@ -111,7 +149,8 @@ export function neighbourhoodMask(diff: Plane, threshold: number): Plane {
  * over the full-resolution width. Returns the change in lightness for each
  * pixel (same 0 to 1 scale) and the mask (0 to 1).
  */
-export function unsharpMask(L: Plane, p: UsmParams, scale = 1): { delta: Plane; mask: Plane } {
+export function unsharpMask(L: Plane, params: UsmParams, scale = 1): { delta: Plane; mask: Plane } {
+  const p = usmAtScale(params, scale);
   const n = L.w * L.h;
   const Lrt: Plane = { w: L.w, h: L.h, data: L.data.map((v) => v * L_SCALE) };
   const ones: Plane = { w: L.w, h: L.h, data: new Float64Array(n).fill(1) };

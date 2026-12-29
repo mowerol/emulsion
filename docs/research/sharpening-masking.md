@@ -37,6 +37,8 @@ points, against 15.5 to 31.6 for the old mask.
 
 ## Slider and default
 
+*As first shipped, in 0.4.0. The next section replaces the default and the fixed threshold.*
+
 Masking 100 is a threshold of 4.2 L*, so equal fractions of both sliders' travel match at equal blur. The
 default went from 10 to 4. Emulsion's default radius (0.5 px) is finer than Capture One's OM-3 default, so the
 differences it measures are smaller; 4 keeps the share Capture One's default keeps, to 5 points RMS:
@@ -46,6 +48,29 @@ differences it measures are smaller; 4 keeps the share Capture One's default kee
 | Capture One's OM-3 default | 0.74 | 0.71 | 0.85 | 0.90 | 0.15 | 0.07 |
 | Masking 4, now | 0.73 | 0.68 | 0.80 | 0.87 | 0.24 | 0.02 |
 | Masking 10, before | 0.90 | 0.84 | 0.94 | 0.97 | 0.38 | 0.03 |
+
+## Following Radius
+
+The fixed threshold matched Capture One only at a similar blur. A finer radius leaves much smaller differences,
+so at the default radius of 0.5 px Masking removed most of the sharpening by 20 and nearly all of it by 50.
+From `sharpenVersion` 3 the threshold is scaled by how strongly the radius responds to a natural image, whose
+amplitude falls as 1 / f^1.2 (Tolhurst, Tadmor and Chao 1992), relative to the 1.19 px blur measured for Capture
+One's default radius. Nothing is fitted.
+
+Share-kept error against Capture One's nine raw crops, over six thresholds at equal slider travel (RMS points):
+
+| Radius | 0.4 | 0.5 | 0.6 | 0.8 | 1.0 | 1.19 | 1.5 | 2.0 | 3.0 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Fixed threshold | 51.9 | 34.3 | 23.9 | 13.5 | 7.8 | 5.6 | 7.4 | 11.7 | 16.6 |
+| Following Radius | 11.0 | 10.2 | 9.2 | 7.2 | 5.9 | 5.6 | 6.4 | 8.2 | 10.5 |
+| Best scale for each radius | 7.6 | 7.1 | 6.5 | 5.6 | 5.3 | 5.5 | 6.4 | 7.9 | 9.8 |
+
+The radius is taken at the source's scale. On the crops at half size, radius 0.8 and a light mask, the full size
+keeps 65% of its sharpening; the scaled threshold keeps 70% and one for the full-size radius 26%.
+
+The default Radius went from 0.5 to 0.8 px, and the default Masking to 12: Capture One's OM-3 default is 12.5%
+of its slider, and 12.5 is also where the shares agree best at 0.8 px (4 points RMS). Edits from 0.4.0 keep their
+radius, and their Masking is converted to the same threshold, rounded to a whole step.
 
 ## Limits
 

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { describe, expect, it } from 'vitest';
-import { L_SCALE, MASK_RANGE, neighbourhoodMask, thresholdMultiply, unsharpMask, usmKernel, usmParams } from './usm';
+import { L_SCALE, MASK_RADIUS, MASK_RANGE, detailAtRadius, maskingFollowingRadius, neighbourhoodMask, thresholdMultiply, unsharpMask, usmAtScale, usmKernel, usmParams } from './usm';
 import type { Plane } from './capture';
 
 const plane = (w: number, h: number, f: (i: number, j: number) => number): Plane => ({
@@ -104,6 +104,29 @@ describe('the neighbourhood threshold (sharpenVersion 2)', () => {
     const now = unsharpMask(L, usmParams(40, 0.8, 0, 2)), before = unsharpMask(L, usmParams(40, 0.8, 0));
     expect(now.delta.data).toEqual(before.delta.data);
     expect(now.mask.data.every((v) => v === 1)).toBe(true);
+  });
+});
+
+describe('Masking following Radius (sharpenVersion 3)', () => {
+  it('scales the threshold by what each radius leaves of a natural image', () => {
+    expect(detailAtRadius(MASK_RADIUS)).toBe(1);
+    // Computed separately, in Python, from the same spectrum.
+    for (const [radius, strength] of [[0.4, 0.144], [0.5, 0.358], [0.8, 0.756], [2, 1.292], [3, 1.516]]) expect(detailAtRadius(radius)).toBeCloseTo(strength, 2);
+    expect(usmAtScale(usmParams(20, 0.8, 50, 3), 1)).toEqual({ amount: 200, radius: 0.8, contrast: 0, threshold: (MASK_RANGE / 2) * detailAtRadius(0.8) });
+  });
+
+  it('uses the radius at the source\'s scale, and leaves the older masks alone', () => {
+    expect(usmAtScale(usmParams(20, 0.8, 50, 3), 0.5).threshold).toBeCloseTo((MASK_RANGE / 2) * detailAtRadius(0.4), 9);
+    // Under 0.25 px there is no blur, so no detail and nothing to mask.
+    expect(usmAtScale(usmParams(20, 0.8, 50, 3), 0.2).threshold).toBe(0);
+    for (const p of [usmParams(20, 0.8, 50, 2), usmParams(20, 0.8, 50)]) expect(usmAtScale(p, 0.5)).toEqual(p);
+  });
+
+  it('gives a version 2 edit the same sharpening once its Masking is converted', () => {
+    const L = plane(48, 32, (i, j) => 0.5 + 0.03 * Math.sin(i * 1.9) * Math.sin(j * 2.3));
+    const before = unsharpMask(L, usmParams(20, 0.5, 4, 2)).mask.data;
+    const now = unsharpMask(L, usmParams(20, 0.5, maskingFollowingRadius(4, 0.5), 3)).mask.data;
+    now.forEach((v, k) => expect(v).toBeCloseTo(before[k], 9));
   });
 });
 
