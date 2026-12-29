@@ -357,8 +357,14 @@ static void fill_colour_info(LibRaw *raw, EmuRawInfo *info) {
 // then takes a dangling lock and crashes in __kmp_acquire_ticket_lock. Our calls come from
 // tokio's blocking threads, which exit when idle, so the app parks one thread here for good
 // (raw::openmp_root). Reproduced and checked with short-lived threads, 2026-11-04.
+//
+// libomp reads its settings once, here at its first use. Its default lock is handed over strictly in
+// turn: with more threads than cores, or at background priority, everyone spins until the one next
+// in turn is scheduled, and decodes crawled (decodegate.rs, which also limits the threads). A
+// test-and-set lock goes to any thread that is running. A KMP_LOCK_KIND already set wins, to compare.
 void emu_omp_root(void) {
 #ifdef LIBRAW_USE_OPENMP
+  setenv("KMP_LOCK_KIND", "tas", 0);
 #pragma omp parallel
   { (void)omp_get_thread_num(); }
 #endif
