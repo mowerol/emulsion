@@ -624,9 +624,11 @@ fn decode_with(path: &Path, half: bool, gains: Option<[f32; 3]>, hot_pixels: boo
     let mut pixels: *const u16 = std::ptr::null();
     let mut err = [0 as c_char; 256];
     openmp_root();
+    let turn = crate::decodegate::enter();
     let rc = unsafe {
         emu_raw_decode(cpath.as_ptr(), half as c_int, hot_pixels as c_int, ca_ptr(&mut ca), &mut info, &mut img, &mut pixels, err.as_mut_ptr(), err.len())
     };
+    drop(turn);
     if rc != 0 {
         if uses_jpeg_xl(path) {
             return Err(format!(
@@ -657,9 +659,11 @@ pub fn decode_cfa(path: &Path, patch: &[f32], w: usize, h: usize, ca: RawCa) -> 
     let mut pixels: *const u16 = std::ptr::null();
     let mut err = [0 as c_char; 256];
     openmp_root();
+    let turn = crate::decodegate::enter();
     let rc = unsafe {
         emu_raw_decode_cfa(cpath.as_ptr(), patch.as_ptr(), w as c_int, h as c_int, ca_ptr(&mut ca), &mut info, &mut img, &mut pixels, err.as_mut_ptr(), err.len())
     };
+    drop(turn);
     if rc != 0 {
         return Err(format!("Could not decode the denoised RAW {}: {}", file_name(path), error_text(&err)));
     }
@@ -1141,6 +1145,39 @@ mod tests {
         assert!(!correct_ca(&mut got, 1024, 768, &mut fit, false));
         assert_eq!(fit.passes, 0);
         assert!(got.iter().zip(&flat).all(|(a, b)| (a - b).abs() < 1e-6));
+    }
+
+    /// Stepping quickly through photos leaves decodes running for the ones left behind. The photo
+    /// on screen, asked for last, must not wait for them all, also when macOS gives the app only
+    /// background priority (decodegate.rs). Run with
+    /// `EMULSION_RAW_SAMPLES="a.ORF:b.ORF" taskpolicy -b cargo test newest_photo -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn newest_photo_opens_ahead_of_the_ones_left_behind() {
+        let samples = std::env::var("EMULSION_RAW_SAMPLES").expect("set EMULSION_RAW_SAMPLES");
+        let files: Vec<std::path::PathBuf> = samples.split(':').map(Into::into).collect();
+        const LEFT_BEHIND: usize = 19;
+        let (done, finished) = std::sync::mpsc::channel();
+        for i in 0..=LEFT_BEHIND {
+            let (path, done) = (files[i % files.len()].clone(), done.clone());
+            // One full-size decode to three previews, as Develop asks for them; the last is a preview.
+            std::thread::spawn(move || done.send((i, decode(&path, i % 4 != 0).map(|_| ()))).ok());
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let asked = std::time::Instant::now();
+        let mut before = 0;
+        loop {
+            let left = std::time::Duration::from_secs(15).saturating_sub(asked.elapsed());
+            match finished.recv_timeout(left) {
+                Ok((i, result)) => {
+                    result.unwrap();
+                    if i == LEFT_BEHIND { break }
+                    before += 1;
+                }
+                Err(_) => panic!("the newest photo is still loading after {:?}, with {before} others done", asked.elapsed()),
+            }
+        }
+        println!("the newest photo opened in {:?}, after {before} others", asked.elapsed());
     }
 
     /// A half-size decode reports the photo's full size, the same as a full decode.
