@@ -256,11 +256,11 @@ describe('crop in recipes', () => {
     const r = normalizeRecipe({ stock: 'neutral', sharpening: 60 })!;
     expect(r.captureSharpening).toBe(60);
     expect(r.sharpen).toBe(0);
-    expect(r.sharpenRadius).toBe(0.5);
-    expect(r.sharpenMasking).toBe(4);
+    expect(r.sharpenRadius).toBe(0.8);
+    expect(r.sharpenMasking).toBe(0);
     expect(normalizeRecipe({ captureSharpening: 30, sharpening: 60 })!.captureSharpening).toBe(30);
     expect(normalizeRecipe({ stock: 'neutral' })!.captureSharpening).toBe(0);
-    expect(resetSection({ ...r, sharpen: 40, sharpenRadius: 1.2, clarity: 20 }, 'detail')).toEqual({ ...r, captureSharpening: 100, sharpen: 20 });
+    expect(resetSection({ ...r, sharpen: 40, sharpenRadius: 1.2, clarity: 20 }, 'detail')).toEqual({ ...r, captureSharpening: 100, sharpen: 15 });
   });
 
   it('keeps the old mask on edits sharpened before sharpenVersion 2, until sharpening is cleared', () => {
@@ -272,21 +272,36 @@ describe('crop in recipes', () => {
     expect(withSlider(old, 'sharpenMasking', 40).sharpenVersion).toBeUndefined();
     expect(withSlider(old, 'sharpen', 50).sharpenVersion).toBeUndefined();
     // Cleared: today's mask, with an untouched Masking at today's default and a chosen one kept.
-    expect(withSlider(old, 'sharpen', 0)).toMatchObject({ sharpenVersion: 2, sharpenMasking: 4 });
-    expect(withSlider({ ...old, sharpenMasking: 35 }, 'sharpen', 0)).toMatchObject({ sharpenVersion: 2, sharpenMasking: 35 });
-    expect(normalizeRecipe({ stock: 'neutral', sharpen: 0, sharpenMasking: 10 })).toMatchObject({ sharpenVersion: 2, sharpenMasking: 4 });
-    expect(resetSection(old, 'detail')).toMatchObject({ sharpenVersion: 2, sharpenMasking: 4 });
+    expect(withSlider(old, 'sharpen', 0)).toMatchObject({ sharpenVersion: 3, sharpenMasking: 0, sharpenRadius: 0.8 });
+    expect(withSlider({ ...old, sharpenMasking: 35, sharpenRadius: 1.5 }, 'sharpen', 0)).toMatchObject({ sharpenVersion: 3, sharpenMasking: 35, sharpenRadius: 1.5 });
+    expect(normalizeRecipe({ stock: 'neutral', sharpen: 0, sharpenMasking: 10 })).toMatchObject({ sharpenVersion: 3, sharpenMasking: 0 });
+    expect(resetSection(old, 'detail')).toMatchObject({ sharpenVersion: 3, sharpenMasking: 0 });
     // A Masking of 10 chosen on today's mask stays 10.
     const now = normalizeRecipe({ ...defaultRecipe(), sharpenMasking: 10 })!;
-    expect(now).toMatchObject({ sharpenVersion: 2, sharpenMasking: 10 });
+    expect(now).toMatchObject({ sharpenVersion: 3, sharpenMasking: 10 });
     expect(withSlider(now, 'sharpen', 0).sharpenMasking).toBe(10);
     expect(COPY_GROUPS.Sharpening).toContain('sharpenVersion');
   });
 
-  it('sharpens new edits with RawTherapee\'s defaults: capture at 20 iterations, unsharp mask amount 200', () => {
+  it('keeps the soft threshold on edits from 0.4.0 (sharpenVersion 2) until sharpening or Masking is cleared', () => {
+    const v2 = { ...defaultRecipe(), sharpenVersion: 2, sharpen: 20, sharpenRadius: 0.5, sharpenMasking: 4 };
+    const open = normalizeRecipe(v2)!;
+    expect(open).toMatchObject({ sharpenVersion: 2, sharpen: 20, sharpenRadius: 0.5, sharpenMasking: 4 });
+    expect(normalizeRecipe(open)).toEqual(open);
+    expect(withSlider(open, 'sharpenMasking', 30)).toMatchObject({ sharpenVersion: 2, sharpenMasking: 30 });
+    // At 0 every mask is the same, so the next one is today's.
+    expect(withSlider(open, 'sharpenMasking', 0)).toMatchObject({ sharpenVersion: 3, sharpenRadius: 0.5 });
+    expect(normalizeRecipe({ ...v2, sharpenMasking: 0 })).toMatchObject({ sharpenVersion: 3, sharpen: 20, sharpenRadius: 0.5, sharpenMasking: 0 });
+    // Not sharpened: today's defaults, ready for when it is.
+    expect(normalizeRecipe({ ...v2, sharpen: 0 })).toMatchObject({ sharpenVersion: 3, sharpenRadius: 0.8, sharpenMasking: 0 });
+    // Edits before either, with no radius saved, keep the one they rendered with.
+    expect(normalizeRecipe({ stock: 'neutral', sharpen: 30 })!.sharpenRadius).toBe(0.5);
+  });
+
+  it("sharpens new edits with RawTherapee's 20 capture iterations and a light unsharp mask everywhere", () => {
     const r = defaultRecipe();
     expect(r.captureSharpening).toBe(100);
-    expect(r.sharpen).toBe(20);
+    expect(r).toMatchObject({ sharpen: 15, sharpenRadius: 0.8, sharpenMasking: 0, sharpenVersion: 3 });
     expect(normalizeRecipe(r)).toEqual(r);
   });
 

@@ -11,7 +11,7 @@ import { geometryMatrix, project, type Perspective } from './perspective';
 import type { View } from './engine';
 import { borderFor, kernelFor, TILE } from './capture';
 import { windows } from './dehaze';
-import { usmKernel } from './usm';
+import { EDGE_BLUR, usmKernel } from './usm';
 import { gaussian1d } from './capture';
 import type { LensSpline } from './lenscorrection';
 
@@ -80,7 +80,8 @@ export function lensReach(l: LensSpline, W: number, H: number): number {
  * the blend mask's 2 px blur), the lens's largest shift, darktable's haze removal (its box
  * maximum and minimum of w1, the guided filter's two means of w2 and the guide's), darktable's
  * colorequal overlap (16 + its largest radius, at most 4) and RawTherapee's unsharp mask (the
- * radius, its 2 px contrast-mask blur and the mask's 3 × 3 neighbourhood).
+ * radius, its 2 px contrast-mask blur and the mask's 3 × 3 neighbourhood, or the edge mask's two
+ * blurs either side of its 3 × 3 gradient if that is more).
  */
 export function regionReach(s: ReachSetup): number {
   const o = own(s);
@@ -103,7 +104,7 @@ function own(s: ReachSetup) {
     o.dehaze = (s.dehazeCount ?? 1) * (2 * w1 + 3 * w2);
   }
   if (s.color) o.color = (s.colorCount ?? 1) * (16 + 4);
-  if (s.usmSigma) o.usm = (usmKernel(s.usmSigma).length - 1) / 2 + (gaussian1d(2).length - 1) / 2 + 1;
+  if (s.usmSigma) o.usm = Math.max((usmKernel(s.usmSigma).length - 1) / 2 + (gaussian1d(2).length - 1) / 2 + 1, usmKernel(EDGE_BLUR).length);
   // Scanner sharpness: a half-size copy blurred by one 9-tap pass each way, read bilinearly. Spectral
   // Film's scanner sharpening (scanusm.ts, radius 2 at most) takes its place and fits inside it.
   if (s.scannerSharpen) o.scanner = 2 * 5 + 2;

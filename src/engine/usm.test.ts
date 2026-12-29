@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { describe, expect, it } from 'vitest';
-import { L_SCALE, MASK_RANGE, neighbourhoodMask, thresholdMultiply, unsharpMask, usmKernel, usmParams } from './usm';
+import { EDGE_BLUR, L_SCALE, MASK_RANGE, edgeMask, edgeStrength, encodedBrightness, neighbourhoodMask, thresholdMultiply, unsharpMask, usmAtScale, usmKernel, usmParams } from './usm';
 import type { Plane } from './capture';
 
 const plane = (w: number, h: number, f: (i: number, j: number) => number): Plane => ({
@@ -104,6 +104,67 @@ describe('the neighbourhood threshold (sharpenVersion 2)', () => {
     const now = unsharpMask(L, usmParams(40, 0.8, 0, 2)), before = unsharpMask(L, usmParams(40, 0.8, 0));
     expect(now.delta.data).toEqual(before.delta.data);
     expect(now.mask.data.every((v) => v === 1)).toBe(true);
+  });
+});
+
+describe('the edge mask (sharpenVersion 3)', () => {
+  const kept = (L: Plane, masking: number, radius = 0.8, scale = 1) => unsharpMask(L, usmParams(20, radius, masking, 3), scale).mask;
+  const step = (size: number) => plane(48, 24, (i) => (i < 24 ? 0.5 : 0.5 + size));
+
+  it('maps Masking onto the edge strength, and 0 onto no mask', () => {
+    expect(usmParams(15, 0.8, 0, 3)).toEqual({ amount: 150, radius: 0.8, contrast: 0 });
+    expect(usmParams(15, 0.8, 50, 3)).toEqual({ amount: 150, radius: 0.8, contrast: 0, edge: { k: edgeStrength(50), blur: EDGE_BLUR } });
+    const k = [0, 10, 25, 50, 75, 100].map(edgeStrength);
+    expect(k[0]).toBe(0);
+    expect(k).toEqual([...k].sort((a, b) => a - b));
+    expect(k[5]).toBeCloseTo(0.15, 6);
+  });
+
+  it('encodes lightness as sRGB does', () => {
+    expect(encodedBrightness(0)).toBe(0);
+    expect(encodedBrightness(1)).toBeCloseTo(1, 6);
+    // Y 0.18 is L* 49.496 and sRGB 0.4614.
+    expect(encodedBrightness(0.49496)).toBeCloseTo(0.4614, 4);
+  });
+
+  it("is Perona and Malik's function of the largest minus the smallest neighbour", () => {
+    // An even ramp: the blurs leave it alone away from the ends, and 3 pixels span two steps.
+    const slope = 0.004;
+    const L = plane(60, 24, (i) => 0.4 + slope * i);
+    const g = encodedBrightness(0.4 + 31 * slope) - encodedBrightness(0.4 + 29 * slope);
+    expect(edgeMask(L, { k: 0.01, blur: EDGE_BLUR }).data[12 * 60 + 30]).toBeCloseTo(1 - Math.exp(-((g / 0.01) ** 2)), 4);
+  });
+
+  it('keeps strong edges nearly whole while flat areas and faint texture go', () => {
+    const edge = kept(step(0.4), 50).data;
+    expect(edge[12 * 48 + 24]).toBeGreaterThan(0.95);
+    expect(edge[12 * 48 + 6]).toBe(0);
+    const faint = plane(48, 32, (i, j) => 0.5 + 0.003 * Math.sin(i * 1.9) * Math.sin(j * 2.3));
+    expect(kept(faint, 50).data[16 * 48 + 24]).toBeLessThan(0.02);
+    const shares = [10, 25, 50, 75, 100].map((m) => kept(step(0.05), m).data[12 * 48 + 24]);
+    expect(shares).toEqual([...shares].sort((a, b) => b - a));
+  });
+
+  it('comes from the photo, so Radius does not change it', () => {
+    expect(kept(step(0.1), 40, 0.5).data).toEqual(kept(step(0.1), 40, 2).data);
+  });
+
+  it('gives an edge about the same mask in a reduced preview', () => {
+    // A soft edge 16 px wide at full size, and the same edge at half size.
+    const ramp = (x: number) => 0.4 + 0.2 * Math.min(Math.max((x - 40) / 16, 0), 1);
+    const full = kept(plane(96, 24, (i) => ramp(i + 0.5)), 40).data[12 * 96 + 48];
+    const half = kept(plane(48, 24, (i) => ramp(2 * i + 1)), 40, 0.8, 0.5).data[12 * 48 + 24];
+    expect(full).toBeGreaterThan(0.1);
+    expect(half).toBeCloseTo(full, 1);
+    expect(usmAtScale(usmParams(20, 0.8, 50, 3), 0.5).edge).toEqual({ k: edgeStrength(50) * 2, blur: EDGE_BLUR / 2 });
+    for (const p of [usmParams(20, 0.8, 50, 2), usmParams(20, 0.8, 50), usmParams(20, 0.8, 0, 3)]) expect(usmAtScale(p, 0.5)).toEqual(p);
+  });
+
+  it('sharpens everywhere at Masking 0, as every version does', () => {
+    const L = plane(48, 32, (i, j) => 0.5 + 0.03 * Math.sin(i * 1.9) * Math.sin(j * 2.3));
+    const [now, v2, v1] = ([3, 2, undefined] as const).map((v) => unsharpMask(L, usmParams(40, 0.8, 0, v)).delta.data);
+    expect(now).toEqual(v2);
+    expect(now).toEqual(v1);
   });
 });
 

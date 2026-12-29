@@ -53,7 +53,7 @@ import { AdaptiveToneGpu } from './adaptivetonegpu';
 import { ANALYSIS_MAX, SQRT_EPS, ambientLight, minTransmission, windows } from './dehaze';
 import { GAMMAS, LOG_GAMMAS, clarityScale, levelSize, numLevels } from './locallaplacian';
 import { amountScales, scales, regionFineScales, isRegionCoarse } from './equalizer';
-import { usmKernel, usmParams, type UsmParams } from './usm';
+import { usmAtScale, usmKernel, usmParams, type UsmParams } from './usm';
 import { SCAN_USM_AMOUNT, scanUsmKernel, scanUsmSigma } from './scanusm';
 import { DEFAULTS as CE, SAT_SHIFT, WHITE, colorEqLuts, pixelUvl, type ColorEqLuts, type ColorEqParams } from './colorequal';
 import { colorSliderOffset, CURRENT_COLOR_VERSION, filmStructureOf, type ColorAdjust } from '../film/recipe';
@@ -2202,14 +2202,14 @@ export class Engine {
     }
     const g = this.gpu;
     const { a, b } = this.usmTargets(w, h);
-    const m = gaussian1d(2);
+    const m = p.edge ? usmKernel(p.edge.blur) : gaussian1d(2);
     const pad = (k: number[], n: number) => [...k, ...new Array(n - k.length).fill(0)];
     const common = {
-      uIn: 0, uThreshold: p.contrast / 100, uNear: p.threshold ?? 0, uAmount: p.amount / 100,
+      uIn: 0, uThreshold: p.contrast / 100, uNear: p.threshold ?? 0, uEdge: p.edge ? 1 / p.edge.k : 0, uAmount: p.amount / 100,
       uG: pad(kernel, 25), uGHalf: (kernel.length - 1) / 2, uM: pad(m, 13), uMHalf: (m.length - 1) / 2,
     };
     // With a threshold the map ends in a, so the map made before is gone from here on.
-    const modes = p.threshold ? [0, 1, 3, 4] : [0, 1, 2];
+    const modes = p.edge ? [5, 6, 7, 8, 9] : p.threshold ? [0, 1, 3, 4] : [0, 1, 2];
     if (!scratch) this.L.usmMade = null;
     drawInput(a);
     yield;
@@ -2437,7 +2437,7 @@ export class Engine {
   probeUsm(L: Float32Array, w: number, h: number, p: UsmParams, scale = 1): { delta: Float32Array; mask: Float32Array } {
     const gl = this.gpu.gl;
     this.L.usmMade = null;
-    const out = this.usmMap(w, h, p, usmKernel(p.radius * scale), (t) => {
+    const out = this.usmMap(w, h, usmAtScale(p, scale), usmKernel(p.radius * scale), (t) => {
       const rgba = new Float32Array(w * h * 4);
       L.forEach((v, k) => (rgba[4 * k] = v));
       this.gpu.scratch();
@@ -3712,12 +3712,13 @@ export class Engine {
       this.eqTargets(src.w, src.h);
     }
     // Sharpening needs 32-bit targets, and a radius RawTherapee would blur at this size.
-    const usmP = usmParams(recipe?.sharpen ?? 0, recipe?.sharpenRadius ?? 0.5, recipe?.sharpenMasking ?? 0, recipe?.sharpenVersion);
+    const usmFull = usmParams(recipe?.sharpen ?? 0, recipe?.sharpenRadius ?? 0.5, recipe?.sharpenMasking ?? 0, recipe?.sharpenVersion);
     // A live whole-photo stand-in must still show a sharpening change when its preview
     // texels are too coarse for the sensor-pixel kernel. The finished pipe keeps its radius.
     const usmScale = opts.products && opts.live
       ? Math.max(pxScale(src), Math.min(1, displayDensity(...(opts.shown ?? [opts.width, opts.height]), view, { ...FULL, ...frame }, src.fullW, src.fullH)))
       : pxScale(src);
+    const usmP = usmAtScale(usmFull, usmScale);
     const usmKern = usmKernel(usmP.radius * usmScale);
     const usmOn = !picking && passes.usm && g.hdr && g.float32 && usmKern.length > 1;
     if (usmOn && !directPreview && src.w * src.h <= this.spatialTilePixels) {
