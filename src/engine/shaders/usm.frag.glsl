@@ -6,6 +6,8 @@
 // Modes 3 and 4: darktable's sharpen threshold (src/iop/sharpen.c at commit
 // 45980b69bf45617097508ffc25bb575b0199b0e1, Copyright (C) 2009-2026 darktable developers) over a
 // neighbourhood (Kowalski, Siedenburg and Doerfler 2013); usm.ts says why.
+// Modes 5 to 9: an edge mask from the morphological gradient (Lee, Haralick and Shapiro 1987; Rivest,
+// Soille and Beucher 1993) and Perona and Malik's edge function (1990); usm.ts says why.
 // Mirrors unsharpMask() in src/engine/usm.ts.
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
@@ -17,6 +19,12 @@
 // With the neighbourhood threshold (uNear) two steps follow 0 and 1 instead of mode 2:
 //  3 from mode 1: writes L minus its blur, and that difference squared (in L*) blurred along x by uM
 //  4 from mode 3: the square blurred along y and thresholded, then the output of mode 2
+// With the edge mask (uEdge) five steps, uM being the mask's own blur:
+//  5 from uIn.r = L: writes L, L blurred along x by uM, and L blurred along x by uG
+//  6 from mode 5: writes L, that blur along y as encoded brightness, and L blurred along y by uG
+//  7 from mode 6: writes L minus its blur, and the edge function of the 3 x 3 gradient
+//  8 from mode 7: the same with the mask blurred along x
+//  9 from mode 8: the mask blurred along y, then the output of mode 2
 precision highp float;
 precision highp int;
 in vec2 vUv;
@@ -28,9 +36,11 @@ uniform sampler2D uIn;
 uniform float uThreshold;
 // The neighbourhood threshold in L*.
 uniform float uNear;
+// 1 / the edge function's K.
+uniform float uEdge;
 // RawTherapee's amount / 100.
 uniform float uAmount;
-// The lightness blur (RawTherapee's gaussianBlur for the radius) and the mask's 2 px blur, 1D.
+// The lightness blur (RawTherapee's gaussianBlur for the radius) and the mask's blur, 1D.
 uniform float uG[25];
 uniform int uGHalf;
 uniform float uM[13];
@@ -66,6 +76,14 @@ float thresholdMultiply(float x, float yMax) {
   return 0.0;
 }
 
+// Lightness to sRGB-encoded brightness (encodedBrightness in usm.ts).
+float encodedBrightness(float l) {
+  l = max(l, 0.0);
+  float c = (l + 0.16) / 1.16;
+  float y = l > 0.08 ? c * c * c : l * 100.0 / 903.2963;
+  return y > 0.0031308 ? 1.055 * pow(y, 1.0 / 2.4) - 0.055 : 12.92 * y;
+}
+
 void main() {
   ivec2 p = ivec2(gl_FragCoord.xy);
   gMax = textureSize(uIn, 0) - 1;
@@ -93,6 +111,35 @@ void main() {
     float s = 0.0;
     for (int j = -uMHalf; j <= uMHalf; j++) s += uM[j + uMHalf] * at(p + ivec2(0, j)).g;
     float mask = s > 0.0 ? max(1.0 - uNear / sqrt(s), 0.0) : 0.0;
+    float diff = here.r * L_SCALE;
+    outColor = vec4(mask * thresholdMultiply(min(abs(diff), 2000.0), uAmount * diff) / L_SCALE, mask, 0.0, 1.0);
+  } else if (uMode == 5) {
+    float m = 0.0;
+    for (int i = -uMHalf; i <= uMHalf; i++) m += uM[i + uMHalf] * at(p + ivec2(i, 0)).r;
+    float s = 0.0;
+    for (int i = -uGHalf; i <= uGHalf; i++) s += uG[i + uGHalf] * at(p + ivec2(i, 0)).r;
+    outColor = vec4(here.r, m, s, 1.0);
+  } else if (uMode == 6) {
+    float m = 0.0;
+    for (int j = -uMHalf; j <= uMHalf; j++) m += uM[j + uMHalf] * at(p + ivec2(0, j)).g;
+    float s = 0.0;
+    for (int j = -uGHalf; j <= uGHalf; j++) s += uG[j + uGHalf] * at(p + ivec2(0, j)).b;
+    outColor = vec4(here.r, encodedBrightness(m), s, 1.0);
+  } else if (uMode == 7) {
+    float lo = here.g, hi = here.g;
+    for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+      float v = at(p + ivec2(i, j)).g;
+      lo = min(lo, v); hi = max(hi, v);
+    }
+    float g = (hi - lo) * uEdge;
+    outColor = vec4(here.r - here.b, 1.0 - exp(-g * g), 0.0, 1.0);
+  } else if (uMode == 8) {
+    float m = 0.0;
+    for (int i = -uMHalf; i <= uMHalf; i++) m += uM[i + uMHalf] * at(p + ivec2(i, 0)).g;
+    outColor = vec4(here.r, m, 0.0, 1.0);
+  } else if (uMode == 9) {
+    float mask = 0.0;
+    for (int j = -uMHalf; j <= uMHalf; j++) mask += uM[j + uMHalf] * at(p + ivec2(0, j)).g;
     float diff = here.r * L_SCALE;
     outColor = vec4(mask * thresholdMultiply(min(abs(diff), 2000.0), uAmount * diff) / L_SCALE, mask, 0.0, 1.0);
   } else {

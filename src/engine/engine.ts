@@ -2202,14 +2202,14 @@ export class Engine {
     }
     const g = this.gpu;
     const { a, b } = this.usmTargets(w, h);
-    const m = gaussian1d(2);
+    const m = p.edge ? usmKernel(p.edge.blur) : gaussian1d(2);
     const pad = (k: number[], n: number) => [...k, ...new Array(n - k.length).fill(0)];
     const common = {
-      uIn: 0, uThreshold: p.contrast / 100, uNear: p.threshold ?? 0, uAmount: p.amount / 100,
+      uIn: 0, uThreshold: p.contrast / 100, uNear: p.threshold ?? 0, uEdge: p.edge ? 1 / p.edge.k : 0, uAmount: p.amount / 100,
       uG: pad(kernel, 25), uGHalf: (kernel.length - 1) / 2, uM: pad(m, 13), uMHalf: (m.length - 1) / 2,
     };
     // With a threshold the map ends in a, so the map made before is gone from here on.
-    const modes = p.threshold ? [0, 1, 3, 4] : [0, 1, 2];
+    const modes = p.edge ? [5, 6, 7, 8, 9] : p.threshold ? [0, 1, 3, 4] : [0, 1, 2];
     if (!scratch) this.L.usmMade = null;
     drawInput(a);
     yield;

@@ -18,7 +18,6 @@ import { normalizeRetouch, normalizeRetouchScales, type RetouchScales, type Reto
 import { ISO_MAX, ISO_MIN } from '../engine/grain';
 import { SOFTNESS_DEFAULT } from '../engine/filmgrain';
 import { MAX_SHADOWS_LIFT } from '../engine/colorbalance';
-import { maskingFollowingRadius } from '../engine/usm';
 import { isGlowFilter, type GlowFilter } from '../engine/optics';
 import { BLACK_LIFT_MAX } from '../engine/tone';
 import { CURRENT_TONE, TONE_KEYS, copyToneVersions, normalizeToneVersions, type ToneVersions } from '../engine/adaptivetone';
@@ -93,7 +92,7 @@ export interface Recipe {
   sharpen: number;
   sharpenRadius: number;
   sharpenMasking: number;
-  /** Masking's model (engine/usm.ts): absent on edits saved before 2 keeps RawTherapee's contrast mask; from 3, Masking follows Radius. */
+  /** Masking's model (engine/usm.ts): absent on edits saved before 2 keeps RawTherapee's contrast mask, 2 darktable's soft threshold, 3 is the edge mask. */
   sharpenVersion?: 2 | 3;
   vibrance: number;
   saturation: number;
@@ -238,10 +237,11 @@ const MINUS = '−';
 export const formatSigned = (v: number) => (v > 0 ? `+${v}` : v < 0 ? `${MINUS}${Math.abs(v)}` : '0');
 export const formatEv = (v: number) => `${v > 0 ? '+' : v < 0 ? MINUS : ''}${Math.abs(v).toFixed(2)} EV`;
 
-/** Sharpening's Radius and Masking on new edits, and what they were: Radius until sharpenVersion 3,
- * Masking on version 2 and before it (RawTherapee's default). */
+/** Sharpening, Radius and Masking on new edits, and what Radius and Masking were: Radius until
+ * sharpenVersion 3, Masking on version 2 and before it (RawTherapee's default). */
+const DEFAULT_SHARPEN = 15;
 const DEFAULT_RADIUS = 0.8;
-const DEFAULT_MASKING = 12;
+const DEFAULT_MASKING = 0;
 const OLD_RADIUS = 0.5;
 const V2_MASKING = 4;
 const LEGACY_MASKING = 10;
@@ -261,9 +261,9 @@ export const SLIDERS: SliderDef[] = [
   { key: 'clarity', label: 'Clarity', group: 'detail', min: -100, max: 100, step: 1, format: formatSigned },
   { key: 'dehaze', label: 'Dehaze', group: 'detail', min: -100, max: 100, step: 1, format: formatSigned, hint: 'Darktable haze removal: positive values remove haze; negative values add it.' },
   { key: 'dehazeDistance', label: 'Distance', group: 'detail', min: 0, max: 100, step: 1, default: 20, format: (v) => `${v}%`, hint: 'The maximum distance over which haze is removed.' },
-  { key: 'sharpen', label: 'Sharpening', group: 'detail', min: 0, max: 100, step: 1, default: 20, hint: 'RawTherapee\'s unsharp mask; 20 is its default amount. Shows best at 100% zoom.' },
+  { key: 'sharpen', label: 'Sharpening', group: 'detail', min: 0, max: 100, step: 1, default: DEFAULT_SHARPEN, hint: 'RawTherapee\'s unsharp mask, whose own default is 20. Shows best at 100% zoom.' },
   { key: 'sharpenRadius', label: 'Radius', group: 'detail', min: 0.3, max: 3, step: 0.05, default: DEFAULT_RADIUS, format: (v) => `${v.toFixed(2)} px` },
-  { key: 'sharpenMasking', label: 'Masking', group: 'detail', min: 0, max: 100, step: 1, default: DEFAULT_MASKING },
+  { key: 'sharpenMasking', label: 'Masking', group: 'detail', min: 0, max: 100, step: 1, default: DEFAULT_MASKING, hint: 'Keeps sharpening to edges, leaving smooth areas and noise alone. Hold ⌥ while dragging to see where it reaches.' },
   { key: 'captureSharpening', label: 'Capture', group: 'detail', min: 0, max: 100, step: 1, default: 100, hint: 'Undoes the lens and sensor blur of RAW files, at the pixel level. 100 is RawTherapee\'s default.' },
   { key: 'halation', label: 'Halation', group: 'optics', min: 0, max: 100, step: 1, stockKey: 'halation' },
   { key: 'halationSize', label: 'Halation size', group: 'optics', min: 20, max: 400, step: 1, default: 100, format: v => `${v}%`, hint: 'How far the warm halo spreads around bright areas.' },
@@ -336,7 +336,7 @@ export function defaultRecipe(stock: StockId = DEFAULT_STOCK, scanner: ScannerId
     dehaze: 0,
     dehazeDistance: 20,
     captureSharpening: 100,
-    sharpen: 20,
+    sharpen: DEFAULT_SHARPEN,
     sharpenRadius: DEFAULT_RADIUS,
     sharpenMasking: DEFAULT_MASKING,
     sharpenVersion: 3,
@@ -528,11 +528,8 @@ export function normalizeRecipe(input: unknown): Recipe | null {
     if (missing(o.sharpenRadius)) out.sharpenRadius = OLD_RADIUS;
     if (missing(o.sharpenMasking)) out.sharpenMasking = out.sharpenVersion === 2 ? V2_MASKING : LEGACY_MASKING;
     if (out.sharpen === 0) Object.assign(out, currentSharpening(out));
-    else if (out.sharpenVersion === 2) {
-      // The same threshold on the slider that follows Radius. Past its end, the edit keeps version 2.
-      const masking = Math.round(maskingFollowingRadius(out.sharpenMasking, out.sharpenRadius));
-      if (masking <= 100) { out.sharpenMasking = masking; out.sharpenVersion = 3; }
-    }
+    // Every mask is the same at 0, so the edit looks as it did and its next Masking is today's.
+    else if (out.sharpenMasking === 0) out.sharpenVersion = 3;
   }
   // Sidecars from before it existed have no field: off, so they render as they did.
   out.profiledDenoise = normalizeProfiledDenoise(o.profiledDenoise);
@@ -564,9 +561,7 @@ export function withGlowFilter(recipe: Recipe, filter: GlowFilter): Recipe {
 /** Sharpening on today's mask, for an edit with it at 0. An untouched Radius or Masking moves to today's default. */
 function currentSharpening(r: Recipe): Partial<Recipe> {
   if (r.sharpenVersion === 3) return {};
-  const v2 = r.sharpenVersion === 2;
-  const masking = r.sharpenMasking === (v2 ? V2_MASKING : LEGACY_MASKING) ? DEFAULT_MASKING
-    : v2 ? Math.min(100, Math.round(maskingFollowingRadius(r.sharpenMasking, r.sharpenRadius))) : r.sharpenMasking;
+  const masking = r.sharpenMasking === (r.sharpenVersion === 2 ? V2_MASKING : LEGACY_MASKING) ? DEFAULT_MASKING : r.sharpenMasking;
   return { sharpenVersion: 3, sharpenMasking: masking, sharpenRadius: r.sharpenRadius === OLD_RADIUS ? DEFAULT_RADIUS : r.sharpenRadius };
 }
 
@@ -579,6 +574,7 @@ export function withSlider(recipe: Recipe, key: SliderKey, value: number): Recip
   if (key === 'halationSize' || key === 'halation' && (recipe.halation === 0 || value === 0)) out.halationVersion = 3;
   if (key === 'glowSize' || key === 'glow' && (recipe.glow === 0 || value === 0)) out.glowVersion = 2;
   if (key === 'sharpen' && (recipe.sharpen === 0 || value === 0)) Object.assign(out, currentSharpening(recipe));
+  if (key === 'sharpenMasking' && value === 0) out.sharpenVersion = 3;
   if (key === 'filmStructure') { delete out.filmEdges; delete out.filmSoftness; }
   return out;
 }

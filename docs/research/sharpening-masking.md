@@ -1,7 +1,8 @@
-# Sharpening's Masking, measured against Capture One
+# Sharpening's Masking, measured
 
 Masking decides how much of the sharpening faint detail and noise receive. This records why it moved
-from RawTherapee's contrast mask to darktable's soft threshold over a neighbourhood.
+from RawTherapee's contrast mask to darktable's soft threshold over a neighbourhood (0.4.0), and from that to
+an edge mask, which new edits use. The first sections are about the soft threshold; see "An edge mask" for today's.
 
 ## Measurement
 
@@ -37,7 +38,7 @@ points, against 15.5 to 31.6 for the old mask.
 
 ## Slider and default
 
-*As first shipped, in 0.4.0. The next section replaces the default and the fixed threshold.*
+*As shipped in 0.4.0. New edits no longer use it.*
 
 Masking 100 is a threshold of 4.2 L*, so equal fractions of both sliders' travel match at equal blur. The
 default went from 10 to 4. Emulsion's default radius (0.5 px) is finer than Capture One's OM-3 default, so the
@@ -49,31 +50,54 @@ differences it measures are smaller; 4 keeps the share Capture One's default kee
 | Masking 4, now | 0.73 | 0.68 | 0.80 | 0.87 | 0.24 | 0.02 |
 | Masking 10, before | 0.90 | 0.84 | 0.94 | 0.97 | 0.38 | 0.03 |
 
-## Following Radius
+## An edge mask
 
-The fixed threshold matched Capture One only at a similar blur. A finer radius leaves much smaller differences,
-so at the default radius of 0.5 px Masking removed most of the sharpening by 20 and nearly all of it by 50.
-From `sharpenVersion` 3 the threshold is scaled by how strongly the radius responds to a natural image, whose
-amplitude falls as 1 / f^1.2 (Tolhurst, Tadmor and Chao 1992), relative to the 1.19 px blur measured for Capture
-One's default radius. Nothing is fitted.
+In use the soft threshold felt too strong. It takes something off every pixel, so strong edges dim along with
+noise, and it was matched at a 1.19 px blur: at Emulsion's 0.5 px default most of the sharpening was gone by
+Masking 20. Scaling the threshold with the radius fixed the second problem but not the first. So Masking was
+measured again against a second reference raw developer, whose masking leaves edges alone: exports of the same
+nine crops at Amount 100, radius 1.0 and six masking settings.
 
-Share-kept error against Capture One's nine raw crops, over six thresholds at equal slider travel (RMS points):
+Error in L* when each mask is applied to that developer's own sharpening, p95 as mean / worst crop:
 
-| Radius | 0.4 | 0.5 | 0.6 | 0.8 | 1.0 | 1.19 | 1.5 | 2.0 | 3.0 |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Fixed threshold | 51.9 | 34.3 | 23.9 | 13.5 | 7.8 | 5.6 | 7.4 | 11.7 | 16.6 |
-| Following Radius | 11.0 | 10.2 | 9.2 | 7.2 | 5.9 | 5.6 | 6.4 | 8.2 | 10.5 |
-| Best scale for each radius | 7.6 | 7.1 | 6.5 | 5.6 | 5.3 | 5.5 | 6.4 | 7.9 | 9.8 |
+| Masking | 10 | 25 | 50 | 75 | 100 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Soft threshold (0.4.0) | 2.25 / 3.14 | 4.26 / 6.16 | 5.64 / 9.03 | 4.72 / 10.26 | 2.49 / 8.49 |
+| Edge mask, as shipped | 0.35 / 0.58 | 0.47 / 0.98 | 0.63 / 1.34 | 0.59 / 1.18 | 0.37 / 0.82 |
 
-The radius is taken at the source's scale. On the crops at half size, radius 0.8 and a light mask, the full size
-keeps 65% of its sharpening; the scaled threshold keeps 70% and one for the full-size radius 26%.
+RawTherapee's mask with an extra blur, at its best scale for each setting, had mean errors of 0.77, 1.12 and
+1.19 at 25, 50 and 75.
 
-The default Radius went from 0.5 to 0.8 px, and the default Masking to 12: Capture One's OM-3 default is 12.5%
-of its slider, and 12.5 is also where the shares agree best at 0.8 px (4 points RMS). Edits from 0.4.0 keep their
-radius, and their Masking is converted to the same threshold, rounded to a whole step.
+The mask is built from published parts: a 1.2 px blur, the morphological gradient (largest minus smallest value
+in 3 x 3 pixels; Lee, Haralick and Shapiro 1987, Rivest, Soille and Beucher 1993) of sRGB-encoded brightness,
+Perona and Malik's edge function 1 - exp(-(g / K)^2) (1990), and the same blur again. Three values are fitted:
+the blur, and the two in the slider's curve K = 0.036 t / (1 - 0.76 t), t being Masking / 100.
+
+In a reduced source the blur is scaled down and K up. At half size the mask then differs from the full-size one
+by 0.05 to 0.08 RMS, against 0.16 to 0.20 with K left alone; at a quarter, 0.12 to 0.20 against 0.29 to 0.37.
+
+## Defaults
+
+Radius 0.8, Sharpening 15, Masking 0. Capture sharpening already restores the finest detail on RAWs, so the
+unsharp mask is judged on top of it. Amplitude gained over the unsharpened photo in four detailed crops, by spatial
+frequency (cycles per pixel), with the p99 change in L*:
+
+| | 0.1-0.2 | 0.2-0.3 | 0.3-0.4 | 0.4-0.5 | p99 change |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Second reference's default | 1.34 | 1.87 | 2.35 | 2.63 | 9.7 |
+| Capture alone | 1.15 | 1.48 | 2.04 | 2.59 | 6.6 |
+| 0.4.0: 20 at 0.5 px, Masking 4 | 1.30 | 1.93 | 3.06 | 4.28 | 11.1 |
+| **15 at 0.8 px, Masking 0** | 1.35 | 2.03 | 3.13 | 4.26 | 9.1 |
+| 20 at 0.8 px, Masking 0 | 1.42 | 2.21 | 3.51 | 4.89 | 10.5 |
+| 10 at 1.0 px, Masking 0 | 1.30 | 1.84 | 2.70 | 3.57 | 7.6 |
+
+15 at 0.8 px is as strong as 0.4.0's default in fine detail with smaller extremes at edges, and is closest to the
+reference in the detail that shows at normal viewing. Capture was run on luminance from the reference's
+unsharpened export, not on the camera data, so read the table as a comparison and not as exact gains.
 
 ## Limits
 
 - Only Masking was matched. Amount, Radius and the way strong edges are treated are still RawTherapee's.
 - Deep shadows keep somewhat more sharpening than in Capture One (the street crop).
-- One camera was measured. Edits sharpened before this keep RawTherapee's mask.
+- One camera was measured. With Masking at 0, high-ISO noise is sharpened a little more than in 0.4.0.
+- Edits keep the mask they were saved with: RawTherapee's before 0.4.0, the soft threshold from 0.4.0.

@@ -23,7 +23,7 @@ beforeEach(() => {
 
 it('develops an unedited JPEG as Neutral and a RAW with Emulsion Standard', () => {
   expect(uneditedRecipe({ raw: false })).toMatchObject({ stock: 'neutral', lookEnabled: false, sharpen: 0 });
-  expect(uneditedRecipe({ raw: true }).sharpen).toBe(20);
+  expect(uneditedRecipe({ raw: true }).sharpen).toBe(15);
   expect(uneditedRecipe({ raw: true })).toMatchObject({ stock: 'emulsion-standard', lookEnabled: true });
 });
 
@@ -66,14 +66,14 @@ it('starts a Fujifilm RAW’s first edit from its film simulation’s look', () 
   expect(useApp.getState().photos[0].recipe).toMatchObject({ exposure: 1, stock: 'emulsion-fuji-classic-chrome', lookEnabled: true });
 });
 
-it('resets a JPEG\'s sharpening to 0, its own default, and a RAW\'s to 20', async () => {
+it('resets a JPEG\'s sharpening to 0, its own default, and a RAW\'s to 15', async () => {
   const { resetSection, sectionChanged, sliderDefault, SLIDER } = await import('../film/recipe');
   const jpeg = { raw: false }, raw = { raw: true };
   const edited = { ...uneditedRecipe(jpeg), sharpen: 35 };
   expect(resetAdjustments(edited, jpeg).sharpen).toBe(0);
   expect(resetSection(edited, 'detail', jpeg).sharpen).toBe(0);
-  expect(resetAdjustments({ ...uneditedRecipe(raw), sharpen: 35 }, raw).sharpen).toBe(20);
+  expect(resetAdjustments({ ...uneditedRecipe(raw), sharpen: 35 }, raw).sharpen).toBe(15);
   expect(sectionChanged(uneditedRecipe(jpeg), 'detail', jpeg)).toBe(false);
   expect(sliderDefault(SLIDER.sharpen, 'neutral', false)).toBe(0);
-  expect(sliderDefault(SLIDER.sharpen, 'neutral', true)).toBe(20);
+  expect(sliderDefault(SLIDER.sharpen, 'neutral', true)).toBe(15);
 });

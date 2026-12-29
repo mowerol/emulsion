@@ -22,23 +22,26 @@
 // developer (a 156-patch chart at 10 settings, 9 raw crops at 6; docs/research/sharpening-masking.md),
 // RawTherapee's contrast mask missed the share of sharpening kept by 17 points RMS at its best scale, and the per-pixel threshold left
 // twice the error on photos (p95 0.97 against 0.45 L*). One fitted value: MASK_RANGE.
-// Edits saved before it keep RawTherapee's mask.
+// Edits saved before it keep RawTherapee's mask, and edits saved with it keep this one.
 //
-// Masking follows Radius (sharpenVersion 3). Deviation: darktable's threshold is the same at every
-// radius, but a finer blur leaves much smaller differences, so one threshold that suits radius 1.2
-// masks nearly everything at 0.5. The threshold is scaled by how strongly the radius responds to a
-// natural image, whose amplitude spectrum falls as 1 / f^1.2 (Tolhurst, Tadmor and Chao, "Amplitude
-// spectra of natural images", Ophthalmic and Physiological Optics 12(2), 1992), relative to
-// MASK_RADIUS, the blur MASK_RANGE was measured at. Nothing is fitted. Why: against the same raw
-// exports, the share kept over the whole slider missed by 34 points RMS at radius 0.5 and 13 at 0.8
-// with the fixed threshold, and by 10 and 7 with this. The radius is taken at the source's scale, so
-// a reduced preview masks about as the full size does.
+// Masking from sharpenVersion 3 is an edge mask made from the photo rather than from the sharpening,
+// our own implementation of published methods: the morphological gradient (largest minus smallest
+// value in 3 x 3 pixels) of a slightly blurred image, from Lee, Haralick and Shapiro, "Morphologic
+// Edge Detection" (IEEE J. Robotics and Automation 3(2), 1987) and Rivest, Soille and Beucher,
+// "Morphological gradients" (J. Electronic Imaging 2(4), 1993), through the edge function
+// 1 - exp(-(g / K)^2) of Perona and Malik, "Scale-space and edge detection using anisotropic
+// diffusion" (IEEE Trans. PAMI 12(7), 1990), blurred by the same amount again. The gradient is taken
+// on sRGB-encoded brightness (IEC 61966-2-1). Deviation from darktable and RawTherapee. Why: the
+// soft threshold dims all sharpening, strong edges included, and at fine radii most of it is gone by
+// Masking 20. Against exports of a second reference raw developer (9 raw crops; the research note
+// above) it missed by p95 4 to 5.5 L*, RawTherapee's mask by 0.8 to 1.2 at its best scale for each
+// setting, and this by 0.35 to 0.65. Three fitted values: EDGE_BLUR, EDGE_START and EDGE_BEND.
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // Reference implementation of Sharpening: RawTherapee's unsharp mask on the
 // print's lightness. The lightness is blurred by the radius; the difference,
 // shaped by RawTherapee's threshold curve and scaled by the amount, is added
-// back where a mask says there is detail.
+// back where a mask says there is detail or an edge.
 
 import { blendMask, gaussian1d, type Plane } from './capture';
 
@@ -51,10 +54,11 @@ export const UPPER_BOUND = 2000;
 
 /** Masking 100's threshold, in L*. Fitted (see the header); darktable's own default is 0.5. */
 export const MASK_RANGE = 4.2;
-/** The radius at which Masking 100 is MASK_RANGE: the reference developer's measured blur at its default radius. */
-export const MASK_RADIUS = 1.19;
-/** How fast natural images' amplitude falls with frequency (Tolhurst, Tadmor and Chao 1992). */
-const SPECTRUM_SLOPE = 1.2;
+/** The edge mask's blur before and after the gradient, in full-resolution pixels. Fitted (see the header). */
+export const EDGE_BLUR = 1.2;
+/** The Masking slider to the edge function's K (`edgeStrength`). Fitted (see the header). */
+const EDGE_START = 0.036;
+const EDGE_BEND = 0.76;
 
 export interface UsmParams {
   /** RawTherapee's amount, percent (200 is its default). */
@@ -65,14 +69,19 @@ export interface UsmParams {
   contrast: number;
   /** The neighbourhood threshold in L*, in place of the contrast mask; 0 sharpens everywhere. */
   threshold?: number;
-  /** `threshold` is for MASK_RADIUS and still has to follow the radius (`usmAtScale`). */
-  followsRadius?: true;
+  /** The edge mask in place of both: K, the step in encoded brightness that counts as an edge (63% kept), and its blur in pixels; absent sharpens everywhere. */
+  edge?: { k: number; blur: number };
 }
 
+/** Masking 0 to 100 to the edge function's K: gentle at first, so the slider's lower half only clears flat areas. */
+export const edgeStrength = (masking: number) => (EDGE_START * (masking / 100)) / (1 - EDGE_BEND * (masking / 100));
+
 /** The slider values to the parameters. `version` is the recipe's sharpenVersion: absent keeps RawTherapee's contrast mask. */
-export const usmParams = (sharpen: number, radius: number, masking: number, version?: 2 | 3): UsmParams => version
-  ? { amount: sharpen * 10, radius, contrast: 0, threshold: (masking / 100) * MASK_RANGE, ...(version === 3 ? { followsRadius: true } : {}) }
-  : { amount: sharpen * 10, radius, contrast: masking * 2 };
+export const usmParams = (sharpen: number, radius: number, masking: number, version?: 2 | 3): UsmParams => ({
+  amount: sharpen * 10, radius, contrast: version ? 0 : masking * 2,
+  ...(version === 2 ? { threshold: (masking / 100) * MASK_RANGE } : {}),
+  ...(version === 3 && masking > 0 ? { edge: { k: edgeStrength(masking), blur: EDGE_BLUR } } : {}),
+});
 
 /**
  * Threshold<int>::multiply for a double threshold that does not start at one:
@@ -102,27 +111,12 @@ export function usmKernel(sigma: number): number[] {
   return gaussian1d(sigma);
 }
 
-/** The RMS an image with a natural spectrum has left after its blur by `sigma` is taken away (arbitrary units). */
-function naturalDetail(sigma: number): number {
-  const k = usmKernel(sigma), c = (k.length - 1) / 2, n = 48;
-  const f = Array.from({ length: n }, (_, i) => ((i + 0.5) / n) * Math.PI);
-  const pass = f.map((w) => k.reduce((s, v, i) => s + v * Math.cos((i - c) * w), 0));
-  let power = 0;
-  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) power += (1 - pass[i] * pass[j]) ** 2 * (f[i] ** 2 + f[j] ** 2) ** -SPECTRUM_SLOPE;
-  return Math.sqrt(power);
-}
-const REFERENCE_DETAIL = naturalDetail(MASK_RADIUS);
-
-/** How strong detail is at `sigma` compared with MASK_RADIUS; what Masking's threshold is multiplied by. */
-export const detailAtRadius = (sigma: number) => naturalDetail(sigma) / REFERENCE_DETAIL;
-
-/** The parameters for a source at `scale` of the full resolution, with the threshold for the radius there. */
-export function usmAtScale({ followsRadius, ...p }: UsmParams, scale: number): UsmParams {
-  return followsRadius && p.threshold ? { ...p, threshold: p.threshold * detailAtRadius(p.radius * scale) } : p;
-}
-
-/** The Masking that, following the radius, gives a sharpenVersion 2 edit the threshold it had (it can pass 100). */
-export const maskingFollowingRadius = (masking: number, radius: number) => masking / detailAtRadius(radius);
+/**
+ * The parameters for a source at `scale` of the full resolution. The edge mask's blur shrinks with
+ * it, and K grows, as a pixel that spans more of the photo sees a larger step across the same edge.
+ */
+export const usmAtScale = (p: UsmParams, scale: number): UsmParams =>
+  p.edge ? { ...p, edge: { k: p.edge.k / scale, blur: p.edge.blur * scale } } : p;
 
 const at = (p: Plane, i: number, j: number) => p.data[Math.min(Math.max(j, 0), p.h - 1) * p.w + Math.min(Math.max(i, 0), p.w - 1)];
 
@@ -144,6 +138,30 @@ export function neighbourhoodMask(diff: Plane, threshold: number): Plane {
   return { ...power, data: power.data.map((s) => (s > 0 ? Math.max(1 - threshold / Math.sqrt(s), 0) : 0)) };
 }
 
+/** Lightness (0 to 1, L* / 100) to sRGB-encoded brightness. */
+export function encodedBrightness(l: number): number {
+  const v = Math.max(l, 0);
+  const y = v > 0.08 ? ((v + 0.16) / 1.16) ** 3 : (v * 100) / 903.2963;
+  return y > 0.0031308 ? 1.055 * y ** (1 / 2.4) - 0.055 : 12.92 * y;
+}
+
+/** The share of the sharpening each pixel keeps, 0 to 1: Perona and Malik's edge function on the morphological gradient. */
+export function edgeMask(L: Plane, { k, blur: sigma }: { k: number; blur: number }): Plane {
+  const kernel = usmKernel(sigma);
+  const smooth = blur(L, kernel);
+  const e: Plane = { ...smooth, data: smooth.data.map(encodedBrightness) };
+  const raw = e.data.map((_, q) => {
+    const i = q % e.w, j = Math.floor(q / e.w);
+    let lo = Infinity, hi = -Infinity;
+    for (let y = -1; y <= 1; y++) for (let x = -1; x <= 1; x++) {
+      const v = at(e, i + x, j + y);
+      lo = Math.min(lo, v); hi = Math.max(hi, v);
+    }
+    return 1 - Math.exp(-(((hi - lo) / k) ** 2));
+  });
+  return blur({ ...e, data: raw }, kernel);
+}
+
 /**
  * Sharpen a lightness plane (0 to 1, L* / 100) at `scale` = this plane's width
  * over the full-resolution width. Returns the change in lightness for each
@@ -155,7 +173,7 @@ export function unsharpMask(L: Plane, params: UsmParams, scale = 1): { delta: Pl
   const Lrt: Plane = { w: L.w, h: L.h, data: L.data.map((v) => v * L_SCALE) };
   const ones: Plane = { w: L.w, h: L.h, data: new Float64Array(n).fill(1) };
   const blurred = blur(Lrt, usmKernel(p.radius * scale));
-  const mask = p.threshold
+  const mask = p.edge ? edgeMask(L, p.edge) : p.threshold
     ? neighbourhoodMask({ ...Lrt, data: Lrt.data.map((v, k) => (v - blurred.data[k]) / L_SCALE) }, p.threshold)
     : blendMask(Lrt, ones, p.contrast / 100);
   const delta = new Float64Array(n);
