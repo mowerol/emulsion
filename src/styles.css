@@ -329,6 +329,11 @@ body:has(.library-fullscreen) { min-width: 0; }
 .view { display: block; object-fit: contain; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35); }
 .stage-error { max-width: 46ch; color: var(--muted); text-align: center; }
 .badge { position: absolute; top: 32px; left: 32px; background: var(--scrim); padding: 4px 8px; border-radius: 4px; font-size: 12px; font-weight: 600; }
+/* The photo's name, time and size (I): on the photo's corner, readable over any photo or surround. */
+.info-overlay { position: absolute; top: 14px; left: 16px; z-index: 2; display: flex; flex-direction: column; max-width: calc(100% - 32px); color: #fff; font-size: 13px; line-height: 1.5; font-variant-numeric: tabular-nums; pointer-events: none; -webkit-text-stroke: 2.5px rgba(0, 0, 0, 0.6); paint-order: stroke fill; text-shadow: 0 1px 4px rgba(0, 0, 0, 0.6); }
+.info-overlay strong { font-size: 18px; font-weight: 550; line-height: 1.35; overflow-wrap: anywhere; }
+/* The name of a look under the pointer sits in that corner too: it moves down while this is shown. */
+.stage:has(.info-overlay) .preview-label { top: auto; bottom: 8px; }
 .stage-status { position: absolute; bottom: 8px; left: 24px; font-size: 12px; color: var(--muted); }
 .stage-status.right { left: auto; right: 24px; }
 /* FullResolutionStatus: often over a zoomed photo, so on the scrim. Appears late (the component waits) and leaves quickly. */

@@ -58,7 +58,7 @@ pub async fn list_folder_photos(path: String, recursive: bool) -> Result<library
 }
 
 #[tauri::command]
-pub async fn photo_exposure(path: String) -> Result<Option<crate::exposure::Exposure>, String> {
+pub async fn photo_exposure(path: String) -> Result<Option<crate::exposure::PhotoFacts>, String> {
     blocking(move || Ok(crate::exposure::read(Path::new(&path)))).await
 }
 

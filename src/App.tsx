@@ -10,14 +10,14 @@ import { onSaveError } from './library/sidecars';
 import { settingsMenuAction } from './library/backups';
 import { markForKey } from './library/marks';
 import { clearRecentFolders, lastFolder } from './library/folders';
-import { dialogOpen, installAppMenu, RECENT_PREFIX } from './ui/appmenu';
+import { canShowInfo, dialogOpen, installAppMenu, RECENT_PREFIX } from './ui/appmenu';
 import { firstOf } from './ui/menubridge';
 import {
   chooseImport, isLibraryLoupe, setLibraryView, setLoupeFullscreen, activePhoto, addToTargetCollection, openCopySettings, createVirtualCopies, markPhotos, openFolder, openPaths, pasteSettings, readMetadataFromFiles, redo, selectAll, setCompare, setExportOpen, setView, showToast, step, stepToEnd, toggleDevelopCompare, undo, useApp,
 } from './library/store';
 import { Images } from './ui/Images';
 import { useWorkspace } from './ui/workspace';
-import { usePrefs } from './ui/prefs';
+import { setPrefs, usePrefs } from './ui/prefs';
 import { Develop } from './ui/Develop';
 import { ExportDialog } from './ui/ExportDialog';
 import { CopySettingsDialog } from './ui/CopySettingsDialog';
@@ -164,6 +164,7 @@ export function useShortcuts() {
         // After every listener has seen the key: a tool that takes it (a Remove spot) prevents it.
         if (!e.repeat) setTimeout(() => { if (!e.defaultPrevented && !dialogOpen()) requestRemovePhotos(); });
       }
+      else if (k === 'i' && !e.shiftKey) { if (!e.repeat && canShowInfo(s)) { e.preventDefault(); setPrefs({ infoOverlay: !usePrefs.getState().infoOverlay }); } }
       else if (k === 'b') { e.preventDefault(); if (!e.repeat) addToTargetCollection(); }
       else if (markForKey(markKey(e))) {
         // X turns the frame while cropping; elsewhere it rejects.
