@@ -39,6 +39,7 @@ const SECTIONS: { title: string; rows: Row[] }[] = [
     ['Y', 'Before and after split'],
     ['⇧C', 'Compare two photos in Develop'],
     ['J', 'Show clipping'],
+    ['I', 'Show photo info: name, date, size and crop'],
     ...(import.meta.env.DEV ? [['K', 'Compare with the camera JPEG']] as [string, string][] : []),
     ['Z', 'Fit / 100%'],
     [`${MOD}=  ${MOD}−`, 'Zoom in / out (also = and −)'],

@@ -37,13 +37,13 @@ struct EmuRawInfo {
     fuji_dr: [c_int; 3],
     lens: [c_char; 128],
     fixed_lens: c_int,
-    date: [c_char; 11],
+    date: [c_char; 20],
     filters: std::ffi::c_uint,
 }
 
 impl EmuRawInfo {
     fn empty() -> Self {
-        EmuRawInfo { width: 0, height: 0, cam_xyz: [[0.0; 3]; 3], cam_mul: [0.0; 3], full_width: 0, full_height: 0, make: [0; 64], model: [0; 64], iso: 0.0, shutter: 0.0, aperture: 0.0, focal_length: 0.0, focal_length35: 0.0, dng: 0, left_margin: 0, top_margin: 0, flip: 0, wb_daylight: [0.0; 3], wbct: [[0.0; 4]; 64], wbct_count: 0, fuji_dr: [-1; 3], lens: [0; 128], fixed_lens: 0, date: [0; 11], filters: 0 }
+        EmuRawInfo { width: 0, height: 0, cam_xyz: [[0.0; 3]; 3], cam_mul: [0.0; 3], full_width: 0, full_height: 0, make: [0; 64], model: [0; 64], iso: 0.0, shutter: 0.0, aperture: 0.0, focal_length: 0.0, focal_length35: 0.0, dng: 0, left_margin: 0, top_margin: 0, flip: 0, wb_daylight: [0.0; 3], wbct: [[0.0; 4]; 64], wbct_count: 0, fuji_dr: [-1; 3], lens: [0; 128], fixed_lens: 0, date: [0; 20], filters: 0 }
     }
 }
 
@@ -343,8 +343,10 @@ pub struct CatalogInfo {
     pub exposure: crate::exposure::Exposure,
     pub lens: Option<String>,
     pub fixed_lens: bool,
-    /// Local capture date, YYYY-MM-DD.
-    pub date: Option<String>,
+    /// Local capture time, YYYY-MM-DDTHH:MM:SS.
+    pub taken: Option<String>,
+    /// The photo's size as a full decode gives it, oriented.
+    pub size: Option<(u32, u32)>,
 }
 
 pub fn catalog_info(path: &Path) -> Option<CatalogInfo> {
@@ -359,10 +361,11 @@ pub fn catalog_info(path: &Path) -> Option<CatalogInfo> {
     let wide = |v: f32| v.to_string().parse::<f64>().unwrap_or(0.0);
     let mut exposure = crate::exposure::Exposure::new(wide(info.iso), wide(info.shutter), wide(info.aperture), wide(info.focal_length));
     exposure.focal_length35 = (info.focal_length35.is_finite() && info.focal_length35 > 0.0).then_some(wide(info.focal_length35));
-    let date = error_text(&info.date);
+    let taken = error_text(&info.date);
+    let size = (info.full_width > 0 && info.full_height > 0).then_some((info.full_width as u32, info.full_height as u32));
     let camera = format!("{} {}", error_text(&info.make), error_text(&info.model)).trim().to_owned();
     let lens = error_text(&info.lens).trim().to_owned();
-    Some(CatalogInfo { camera: (!camera.is_empty()).then_some(camera), exposure, lens: (!lens.is_empty()).then_some(lens), fixed_lens: info.fixed_lens != 0, date: (date.len() == 10).then_some(date) })
+    Some(CatalogInfo { camera: (!camera.is_empty()).then_some(camera), exposure, lens: (!lens.is_empty()).then_some(lens), fixed_lens: info.fixed_lens != 0, taken: (taken.len() == 19).then_some(taken), size })
 }
 
 /// darktable's noise profile for the file's camera and ISO, read without decoding.
@@ -1192,6 +1195,10 @@ mod tests {
             eprintln!("{path}: half {}x{} reports {:?}; full {}x{} reports {:?}", half.image.width(), half.image.height(), half.full_size, full.image.width(), full.image.height(), full.full_size);
             assert_eq!(full.full_size, (full.image.width(), full.image.height()));
             assert_eq!(half.full_size, full.full_size, "{path}");
+            let facts = crate::exposure::read(Path::new(path)).unwrap();
+            eprintln!("  without decoding: {:?}x{:?}, frame {:?}, taken {:?}", facts.width, facts.height, facts.frame, facts.taken);
+            assert_eq!((facts.width, facts.height), (Some(full.full_size.0), Some(full.full_size.1)), "the size read without decoding: {path}");
+            assert_eq!(facts.frame, full.frame, "{path}");
             assert_eq!(half.frame, full.frame, "camera geometry must be independent of decode scale: {path}");
             // Asking for an edge gets that edge, even where the half-size image is smaller.
             let bytes = crate::decode::load_for_engine(Path::new(path), Some(2560)).unwrap();

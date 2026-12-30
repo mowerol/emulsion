@@ -9,6 +9,7 @@ import { photoId, photoName } from '../library/copies';
 import { activePhoto, setView, setLoupeFullscreen, setFilter, setSelectedOnly, step, useApp, useShown, STAGE_COLORS } from '../library/store';
 import { MarkControls } from './common';
 import { ExposureInfo } from './ExposureInfo';
+import { InfoOverlay } from './InfoOverlay';
 import { setPrefs, usePrefs } from './prefs';
 import { CullPreviews, previewKey, type CullPreview } from './cullpreviews';
 import { onViewCommand, firstOf } from './menubridge';
@@ -165,6 +166,7 @@ export function LibraryLoupe() {
           <button type="button" className="btn" onClick={() => cache.current?.retry(photo)}>Try again</button>
           <button type="button" className="btn" onClick={() => step(1)} disabled={position >= indices.length - 1}>Next photo</button>
         </> : 'Loading preview…'}</div>}
+      <InfoOverlay photo={photo} />
     </div>
     <footer className="cull-footer">
       <div className="cull-navigation" role="group" aria-label="Photo navigation">

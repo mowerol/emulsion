@@ -4,6 +4,7 @@ import { decodeOf, noiseModelOf } from '../film/noisereduction';
 import { photoId, photoName } from '../library/copies';
 import { PhotoInfo } from './PhotoInfo';
 import { PhotoTools } from './PhotoTools';
+import { InfoOverlay } from './InfoOverlay';
 import { DevelopCompare } from './DevelopCompare';
 import { LookReferencePicker, LookReferenceOverlay, cameraJpegBlocked, cameraJpegPath, useCameraJpeg, type LookReference } from './LookReference';
 import { useWorkspace } from './workspace';
@@ -977,6 +978,7 @@ export function Develop() {
           {preview && showing && <span className="preview-label">Previewing · {preview.name}</span>}
           </div>
           {error && <p className="stage-error">{error}</p>}
+          {!comparePhoto && !editingLook && <InfoOverlay photo={photo} />}
         </div>
         {comparePhoto && <DevelopCompare key={photoId(comparePhoto)} photo={comparePhoto} zoom={zoom} onZoom={setZoom} stageColor={stage.hex} />}
         {/* In Workflow nothing sits on the photo: these read from the bottom bar instead. */}

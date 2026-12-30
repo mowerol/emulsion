@@ -39,6 +39,9 @@ function heldTool(s: State, workspace: WorkspacePreferences): ToolId {
 export const dialogOpen = (s: State = useApp.getState()) =>
   !!(s.copySettingsSource || s.exportOpen || document.querySelector('[role="dialog"][aria-modal="true"], dialog[open]'));
 
+/** The info overlay is drawn over one large photo: Develop's or the Library loupe's. */
+export const canShowInfo = (s: State) => !s.lookEdit && !!activePhoto(s) && (s.view === 'develop' ? !developComparePhoto(s) : isLibraryLoupe(s));
+
 /** Which items can be chosen now, and which are ticked. Items not listed are always enabled. */
 export function menuState(s: State, prefs: InterfacePreferences, workspace: WorkspacePreferences) {
   const free = !s.lookEdit;
@@ -60,6 +63,7 @@ export function menuState(s: State, prefs: InterfacePreferences, workspace: Work
     'loupe-fullscreen': photo && !s.choosingImport && shownPhotos(s).length > 0,
     'compare': developing, 'split': developing, 'clipping': developing,
     'develop-compare': canCompareDevelop(s),
+    'info-overlay': canShowInfo(s),
     'zoom-in': developing || isLibraryLoupe(s), 'zoom-out': developing || isLibraryLoupe(s), 'zoom-fit': developing || isLibraryLoupe(s), 'zoom-100': developing || isLibraryLoupe(s),
     'fold-jpegs': s.pairCount > 0,
     'auto-advance': free,
@@ -76,6 +80,7 @@ export function menuState(s: State, prefs: InterfacePreferences, workspace: Work
     'compare': s.compare,
     'develop-compare': !!developComparePhoto(s),
     'clipping': s.clipping,
+    'info-overlay': prefs.infoOverlay,
     'fold-jpegs': s.foldJpegs,
     'auto-advance': prefs.autoAdvance,
   };
@@ -113,7 +118,7 @@ export function viewMenuAction(id: string, s: State = useApp.getState()): boolea
   }
   if (id === 'fold-jpegs') { setFoldJpegs(!s.foldJpegs); return true; }
   const { enabled } = menuState(s, usePrefs.getState(), useWorkspace.getState());
-  const photoAction = ['view-library', 'view-develop', 'library-grid', 'library-loupe', 'loupe-fullscreen', 'compare', 'develop-compare', 'split', 'clipping', 'zoom-in', 'zoom-out', 'zoom-fit', 'zoom-100'];
+  const photoAction = ['view-library', 'view-develop', 'library-grid', 'library-loupe', 'loupe-fullscreen', 'compare', 'develop-compare', 'split', 'clipping', 'info-overlay', 'zoom-in', 'zoom-out', 'zoom-fit', 'zoom-100'];
   if (!photoAction.includes(id)) return false;
   if (!enabled[id] || dialogOpen(s)) return true;
   if (id === 'view-library') setView('library');
@@ -123,6 +128,7 @@ export function viewMenuAction(id: string, s: State = useApp.getState()): boolea
   else if (id === 'loupe-fullscreen') setLoupeFullscreen(!s.loupeFullscreen);
   else if (id === 'compare') setCompare(!s.compare);
   else if (id === 'develop-compare') toggleDevelopCompare();
+  else if (id === 'info-overlay') setPrefs({ infoOverlay: !usePrefs.getState().infoOverlay });
   else if (id === 'clipping') useApp.setState({ clipping: !s.clipping });
   else if (!id.startsWith('zoom-') || firstOf(id, 'menu')) viewCommand(id as ViewCommand);
   return true;
@@ -255,6 +261,7 @@ export async function installAppMenu(run: (id: string) => void): Promise<() => v
     await item('split', 'Before and After Split (Y)'),
     await check('develop-compare', 'Compare Photos (Shift+C)'),
     await check('clipping', 'Show Clipping (J)'),
+    await check('info-overlay', 'Show Photo Info (I)'),
     await sep(),
     await item('zoom-in', 'Zoom In', 'CmdOrCtrl+='),
     await item('zoom-out', 'Zoom Out', 'CmdOrCtrl+-'),

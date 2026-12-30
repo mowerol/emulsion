@@ -24,8 +24,10 @@ export interface InterfacePreferences {
   cropOverlay: CropOverlayId;
   /** A star, tag or flag moves on to the next photo (Lightroom's Auto Advance); Shift with the key always does. */
   autoAdvance: boolean;
+  /** The photo's name, capture time and size over it, in Develop and the Library loupe. */
+  infoOverlay: boolean;
 }
-export const INTERFACE_DEFAULTS: InterfacePreferences = { theme: 'mid', libraryExif: true, histogramSmall: false, filtersOpen: true, libraryMetadataOpen: false, cropOverlay: 'thirds', autoAdvance: false };
+export const INTERFACE_DEFAULTS: InterfacePreferences = { theme: 'mid', libraryExif: true, histogramSmall: false, filtersOpen: true, libraryMetadataOpen: false, cropOverlay: 'thirds', autoAdvance: false, infoOverlay: false };
 
 export function normalizePrefs(input: unknown): InterfacePreferences {
   const p = input && typeof input === 'object' ? (input as Partial<InterfacePreferences>) : {};
@@ -37,6 +39,7 @@ export function normalizePrefs(input: unknown): InterfacePreferences {
     libraryMetadataOpen: p.libraryMetadataOpen === true,
     cropOverlay: CROP_OVERLAYS.some(o => o.id === p.cropOverlay) ? p.cropOverlay! : 'thirds',
     autoAdvance: p.autoAdvance === true,
+    infoOverlay: p.infoOverlay === true,
   };
 }
 

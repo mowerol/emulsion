@@ -122,3 +122,15 @@ it('runs Photo items as their keys do', () => {
   expect(settings).toHaveBeenCalled();
   expect(photoMenuAction('zoom-in')).toBe(false);
 });
+
+it('offers the photo info in Develop and the Library loupe, and remembers it', () => {
+  expect(state(withPhoto).enabled['info-overlay']).toBe(false);
+  expect(state({ ...withPhoto, libraryView: 'loupe' }).enabled['info-overlay']).toBe(true);
+  expect(state({ ...withPhoto, view: 'develop' }).enabled['info-overlay']).toBe(true);
+  useApp.setState({ ...withPhoto, view: 'develop' });
+  viewMenuAction('info-overlay');
+  expect(usePrefs.getState().infoOverlay).toBe(true);
+  expect(menuState(useApp.getState(), usePrefs.getState(), WORKSPACE_DEFAULTS).checked['info-overlay']).toBe(true);
+  viewMenuAction('info-overlay');
+  expect(usePrefs.getState().infoOverlay).toBe(false);
+});

@@ -184,6 +184,9 @@ function Sheet({ onClose }: { onClose: () => void }) {
           <Row label="Capture settings under thumbnails">
             <input type="checkbox" aria-label="Capture settings under thumbnails" checked={prefs.libraryExif} onChange={e => setPrefs({ libraryExif: e.target.checked })} />
           </Row>
+          <Row label="Photo info over the photo" hint="Name, date, size and crop, in Develop and Library Loupe (I)">
+            <input type="checkbox" aria-label="Photo info over the photo" checked={prefs.infoOverlay} onChange={e => setPrefs({ infoOverlay: e.target.checked })} />
+          </Row>
           <Row label="Photo columns" hint="In Develop's Images pane">
             <Seg label="Photo columns" value={columns} options={[1, 2, 3].map(n => ({ id: n as 1 | 2 | 3, label: String(n) }))} onChange={n => setWorkspace({ imageColumns: n })} />
           </Row>

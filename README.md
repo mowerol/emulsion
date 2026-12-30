@@ -111,6 +111,7 @@ A built app also opens a folder or photo passed as its first argument.
 | Pinch, or Control/Command-scroll | Zoom at the pointer; adjust speed in Settings → Tools → Zoom sensitivity |
 | Drag, or scroll | Pan when zoomed in |
 | `J` | Show clipped highlights (red) and shadows (blue) |
+| `I` | Show photo info over the photo (Develop and Library Loupe): name, capture time, pixel size and megapixels, before and after the crop |
 | `Y` | Split before and after (drag the divider) |
 | Cmd/Ctrl `Z` | Undo |
 | Cmd/Ctrl Shift `Z`, or Cmd/Ctrl `Y` | Redo |

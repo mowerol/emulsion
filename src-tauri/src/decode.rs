@@ -54,6 +54,15 @@ pub fn open_tagged(path: &Path) -> Result<(DynamicImage, Option<Vec<u8>>), Strin
     Ok((img, icc))
 }
 
+/// The size [`open_tagged`] would give a photo, from its header alone.
+pub fn oriented_size(path: &Path) -> Option<(u32, u32)> {
+    let mut decoder = ImageReader::open(path).ok()?.with_guessed_format().ok()?.into_decoder().ok()?;
+    let (w, h) = decoder.dimensions();
+    use image::metadata::Orientation::*;
+    let turned = matches!(decoder.orientation(), Ok(Rotate90 | Rotate270 | Rotate90FlipH | Rotate270FlipH));
+    Some(if turned { (h, w) } else { (w, h) })
+}
+
 fn unsupported(path: &Path, e: &str) -> String {
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string());
     if e.contains("YCbCr") {

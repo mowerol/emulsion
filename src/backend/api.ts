@@ -62,7 +62,17 @@ export interface Exposure {
   focalLength: number | null;
   focalLength35?: number | null;
 }
-export const photoExposure = (path: string) => invoke<Exposure | null>('photo_exposure', { path });
+/** What a photo's file says of it without decoding it, for the interface. */
+export interface PhotoFacts extends Exposure {
+  /** The full size in pixels, oriented and before any crop. */
+  width?: number | null;
+  height?: number | null;
+  /** The part the camera framed (x, y, width, height from 0 to 1), when it isn't all of it. */
+  frame?: [number, number, number, number] | null;
+  /** Local capture time, YYYY-MM-DDTHH:MM:SS. */
+  taken?: string | null;
+}
+export const photoExposure = (path: string) => invoke<PhotoFacts | null>('photo_exposure', { path });
 /** `simulation`: the look a RAW was shot with: a Fujifilm film simulation (lens.rs `fuji_simulation`),
  * or another camera's black and white or sepia picture mode (picture_mode.rs: `bw`, `bw-dynamic`,
  * `sepia`); null otherwise. */

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { useEffect, useState } from 'react';
-import { photoExposure, type Exposure } from '../backend/api';
+import { photoExposure, type Exposure, type PhotoFacts } from '../backend/api';
 import type { Photo } from './store';
 
 type FileIdentity = Pick<Photo, 'path' | 'size' | 'modified'>;
-const cache = new Map<string, Promise<Exposure | null>>();
+const cache = new Map<string, Promise<PhotoFacts | null>>();
 const waiting: (() => void)[] = [];
 let running = 0;
 
@@ -20,10 +20,10 @@ async function read(path: string) {
 }
 
 /** Read visible photos only, sharing requests across tiles, the footer and histogram. */
-export function useExposure(photo: FileIdentity | null, enabled = true): Exposure | null {
+export function useExposure(photo: FileIdentity | null, enabled = true): PhotoFacts | null {
   const path = photo?.path;
   const key = photo ? JSON.stringify([path, photo.size, photo.modified]) : null;
-  const [result, setResult] = useState<{ key: string; data: Exposure | null } | null>(null);
+  const [result, setResult] = useState<{ key: string; data: PhotoFacts | null } | null>(null);
   useEffect(() => {
     if (!key || !path || !enabled) return;
     let cancelled = false;

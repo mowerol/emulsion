@@ -44,13 +44,33 @@ fn settings(exif: &Exif) -> Exposure {
     result
 }
 
-pub fn read(path: &Path) -> Option<Exposure> {
-    if crate::library::classify(path) == crate::library::Kind::Raw {
-        return crate::raw::exposure(path);
-    }
-    let mut file = BufReader::new(File::open(path).ok()?);
-    let exif = Reader::new().read_from_container(&mut file).ok()?;
-    Some(settings(&exif))
+/// What the interface shows about one photo, read from the file when it is on screen.
+#[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PhotoFacts {
+    #[serde(flatten)]
+    pub exposure: Exposure,
+    /// The photo's full size in pixels, oriented and before any crop.
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    /// The part of it the camera framed (x, y, width, height from 0 to 1), as a decode gives it;
+    /// absent when it framed the whole sensor or doesn't say.
+    pub frame: Option<[f32; 4]>,
+    /// Local capture time, YYYY-MM-DDTHH:MM:SS; no timezone is invented for EXIF timestamps.
+    pub taken: Option<String>,
+}
+
+pub fn read(path: &Path) -> Option<PhotoFacts> {
+    let (exposure, size, taken, frame) = if crate::library::classify(path) == crate::library::Kind::Raw {
+        let info = crate::raw::catalog_info(path)?;
+        (info.exposure, info.size, info.taken, crate::raw::camera_frame(path))
+    } else {
+        let exif = File::open(path).ok().and_then(|file| Reader::new().read_from_container(&mut BufReader::new(file)).ok());
+        let size = crate::decode::oriented_size(path);
+        if exif.is_none() && size.is_none() { return None; }
+        (exif.as_ref().map(settings).unwrap_or_default(), size, exif.as_ref().and_then(capture_time), None)
+    };
+    Some(PhotoFacts { exposure, width: size.map(|s| s.0), height: size.map(|s| s.1), frame, taken })
 }
 
 /// Library metadata is independent of pixel decoding and camera rendering profiles.
@@ -85,21 +105,33 @@ fn text(exif: &Exif, tag: Tag) -> Option<String> {
     }
 }
 
+/// The capture time as YYYY-MM-DDTHH:MM:SS, when the file has a valid one.
+fn capture_time(exif: &Exif) -> Option<String> {
+    let value = text(exif, Tag::DateTimeOriginal).or_else(|| text(exif, Tag::DateTime))?;
+    let date = capture_date(&value)?;
+    let time = value.get(11..19)?;
+    let parts: Vec<u8> = time.split(':').map(|p| p.parse().ok()).collect::<Option<_>>()?;
+    matches!(parts[..], [h, m, s] if h < 24 && m < 60 && s < 60).then(|| format!("{date}T{time}"))
+}
+
+/// The day of an EXIF `YYYY:MM:DD HH:MM:SS`, as YYYY-MM-DD.
+fn capture_date(value: &str) -> Option<String> {
+    let bytes = value.as_bytes();
+    if bytes.len() < 10 || bytes[4] != b':' || bytes[7] != b':' { return None; }
+    let digits = [0, 1, 2, 3, 5, 6, 8, 9];
+    if !digits.iter().all(|i| bytes[*i].is_ascii_digit()) { return None; }
+    let month: u8 = value[5..7].parse().ok()?;
+    let day: u8 = value[8..10].parse().ok()?;
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) { return None; }
+    Some(value[..10].replace(':', "-"))
+}
+
 fn catalog_settings(exif: &Exif) -> CatalogMetadata {
     let make = text(exif, Tag::Make).unwrap_or_default();
     let model = text(exif, Tag::Model).unwrap_or_default();
     let camera = format!("{make} {model}").trim().to_owned();
     let date = text(exif, Tag::DateTimeOriginal).or_else(|| text(exif, Tag::DateTime))
-        .and_then(|value| {
-            let bytes = value.as_bytes();
-            if bytes.len() < 10 || bytes[4] != b':' || bytes[7] != b':' { return None; }
-            let digits = [0, 1, 2, 3, 5, 6, 8, 9];
-            if !digits.iter().all(|i| bytes[*i].is_ascii_digit()) { return None; }
-            let month: u8 = value[5..7].parse().ok()?;
-            let day: u8 = value[8..10].parse().ok()?;
-            if !(1..=12).contains(&month) || !(1..=31).contains(&day) { return None; }
-            Some(value[..10].replace(':', "-"))
-        });
+        .and_then(|value| capture_date(&value));
     let lens = text(exif, Tag::LensModel);
     CatalogMetadata { camera: (!camera.is_empty()).then_some(camera), date, exposure: settings(exif), lens, ..Default::default() }
 }
@@ -113,7 +145,7 @@ pub fn catalog(path: &Path) -> CatalogMetadata {
         // LibRaw reads every RAW's settings, as `read` does for Develop; EXIF only fills its gaps.
         if let Some(info) = crate::raw::catalog_info(path) {
             if result.camera.is_none() { result.camera = info.camera; }
-            if result.date.is_none() { result.date = info.date; }
+            if result.date.is_none() { result.date = info.taken.map(|t| t[..10].to_owned()); }
             result.exposure = info.exposure;
             if info.lens.is_some() { result.lens = info.lens; }
             result.fixed_lens = info.fixed_lens;
@@ -175,7 +207,7 @@ mod tests {
         for (ext, bytes) in [(".tif", tiff), (".jpg", jpeg)] {
             let file = tempfile::Builder::new().suffix(ext).tempfile().unwrap();
             std::fs::write(file.path(), bytes).unwrap();
-            let exposure = read(file.path()).unwrap();
+            let exposure = read(file.path()).unwrap().exposure;
             assert_eq!(exposure.iso, Some(400.0));
             assert_eq!(exposure.shutter, Some(1.0 / 250.0));
             assert_eq!(exposure.aperture, Some(2.8));
@@ -212,6 +244,20 @@ mod tests {
     }
 
     #[test]
+    fn reads_the_size_of_a_photo_without_metadata() {
+        let file = tempfile::Builder::new().suffix(".png").tempfile().unwrap();
+        image::RgbImage::new(30, 20).save(file.path()).unwrap();
+        let facts = read(file.path()).unwrap();
+        assert_eq!((facts.width, facts.height), (Some(30), Some(20)));
+        assert_eq!(facts.taken, None);
+        assert_eq!(facts.exposure.iso, None);
+        // The interface reads the settings beside the size, not nested.
+        let json = serde_json::to_value(&facts).unwrap();
+        assert_eq!(json["width"], 30);
+        assert!(json.get("focalLength").is_some());
+    }
+
+    #[test]
     fn indexes_capture_dates_without_inventing_missing_metadata() {
         let value = b"2026:10:12 07:42:00\0";
         let mut bytes = tiff(&[(0x9003, 2, value.to_vec())]);
@@ -221,9 +267,11 @@ mod tests {
         let metadata = catalog_settings(&exif);
         assert_eq!(metadata.date.as_deref(), Some("2026-10-12"));
         assert_eq!(metadata.camera, None);
+        assert_eq!(capture_time(&exif).as_deref(), Some("2026-10-12T07:42:00"));
         bytes[49] = b'9'; // Invalid month 90.
         let exif = Reader::new().read_raw(bytes).unwrap();
         assert_eq!(catalog_settings(&exif).date, None);
+        assert_eq!(capture_time(&exif), None);
         let file = tempfile::NamedTempFile::new().unwrap();
         assert_eq!(catalog(file.path()).date, None);
         assert_eq!(catalog(file.path()).camera, None);
