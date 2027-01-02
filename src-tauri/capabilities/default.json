@@ -9,6 +9,7 @@
     "core:default",
     "core:window:allow-destroy",
     "core:window:allow-set-fullscreen",
+    "core:window:allow-start-dragging",
     "dialog:allow-open",
     "dialog:allow-save",
     "dialog:allow-ask",

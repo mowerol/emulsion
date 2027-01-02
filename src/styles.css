@@ -88,6 +88,9 @@
   --scrim: rgba(17, 17, 17, 0.78);
   --font: 'Geist Variable', 'Geist', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   --panel-w: 300px;
+  /* The window's one top row, and the room its left end leaves for the macOS window buttons. */
+  --topbar-h: 40px;
+  --window-buttons: 0px;
   /* Histogram: channels are added together, so keep them partly transparent. */
   --hist-r: rgba(226, 84, 70, 0.72);
   --hist-g: rgba(88, 196, 104, 0.72);
@@ -1252,7 +1255,7 @@ body { font-variant-numeric: tabular-nums; min-width: 1200px; }
 .panel .seg button { font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* Shell: images | canvas | controls. */
-.workspace-workflow { --images-w: 300px; grid-template-columns: var(--images-w) minmax(0, 1fr) var(--panel-w); grid-template-rows: auto minmax(0, 1fr) 44px; }
+.workspace-workflow { --images-w: 300px; grid-template-columns: var(--images-w) minmax(0, 1fr) var(--panel-w); grid-template-rows: auto minmax(0, 1fr) 36px; }
 @media (max-width: 1100px) { .workspace-workflow { --images-w: 300px; grid-template-columns: var(--images-w) minmax(0, 1fr) var(--panel-w); } }
 
 /* Tooltips on icon buttons: a light pill under (or over) the button. */
@@ -1281,7 +1284,7 @@ body { font-variant-numeric: tabular-nums; min-width: 1200px; }
 
 /* Canvas top bar: compare | tools | zoom. */
 .photo-tools-host { background: var(--app); border-bottom: 1px solid var(--line); z-index: 10; min-width: 0; container-type: inline-size; }
-.photo-tools { position: relative; height: 47px; min-height: 0; display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 12px; padding: 0 12px; }
+.photo-tools { position: relative; height: 36px; min-height: 0; display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 12px; padding: 0 12px; }
 .tool-seg { background: var(--ctl); border-radius: 7px; }
 .tool-seg button { font-weight: 500; padding: 4px 10px; }
 .tool-seg button[aria-pressed=true] { background: var(--sel); color: var(--text); }
@@ -1292,6 +1295,10 @@ body { font-variant-numeric: tabular-nums; min-width: 1200px; }
 .tool-icon[aria-pressed=true] { background: var(--text); color: var(--on-text); }
 .tool-icon:disabled { color: var(--dim); cursor: default; }
 .tool-icon.small { width: 26px; height: 26px; color: var(--muted); }
+/* 28px controls, as in the top bar; the options rows below keep larger ones. */
+.photo-tools .tool-icon { width: 28px; height: 24px; }
+.photo-tools .tool-icon.small { width: 24px; }
+.photo-tools .tool-zoom-value { height: 24px; }
 .tool-text { height: 30px; padding: 0 10px; border: 0; border-radius: 6px; background: none; color: var(--text2); font: inherit; font-size: 12px; font-weight: 500; cursor: pointer; }
 .tool-text:hover { background: var(--hover); color: var(--text); }
 .tool-zoom { position: relative; margin-left: 0; display: flex; align-items: center; gap: 2px; }
@@ -1449,9 +1456,12 @@ body { font-variant-numeric: tabular-nums; min-width: 1200px; }
 .tool-crop-actions .tool-text.tool-done { background: var(--text); color: var(--on-text); font-weight: 600; }
 .tool-crop-actions .tool-text.tool-done:hover { background: #fff; color: #1b1b1b; }
 
-/* The canvas: the photo centred with 32px around it, nothing on top. */
-.workspace-workflow .stage { padding: 32px; background: var(--stage); }
-.workspace-workflow .view { box-shadow: 0 4px 18px rgba(0, 0, 0, 0.25); }
+/* The canvas: the photo centred with 12px around it, as in the Library loupe. The shadow stays within
+   that, so it never falls on the bars or panels. */
+.workspace-workflow .stage { padding: 12px; background: var(--stage); }
+.workspace-workflow .view { box-shadow: 0 2px 10px rgba(0, 0, 0, 0.25); }
+/* These lines now reach over the photo's edge, so they sit on the scrim on every surround. */
+.workspace-workflow .stage-status:not(.loading-full) { left: 12px; padding: 2px 6px; border-radius: 4px; background: var(--scrim); color: #d0d0d0; pointer-events: none; }
 .stage.develop-comparing,
 .workspace-workflow .stage.develop-comparing {
   display: grid;
@@ -1484,11 +1494,16 @@ body { font-variant-numeric: tabular-nums; min-width: 1200px; }
 .straighten-line line { stroke: #fff; stroke-width: 1.5; stroke-dasharray: 5 3; filter: drop-shadow(0 0 1px rgba(0, 0, 0, 0.8)); }
 
 /* Canvas bottom bar: this photo's frame, file, tool hint; its flag, stars and labels. */
-.photo-info-bar { height: 44px; flex-wrap: nowrap; gap: 16px; padding: 0 14px; background: var(--app); border-top: 1px solid var(--line); }
+.photo-info-bar { height: 36px; flex-wrap: nowrap; gap: 16px; padding: 0 14px; background: var(--app); border-top: 1px solid var(--line); }
 .photo-info-bar .order-frame { flex: 1 1 auto; font-size: 12px; }
 .photo-info-hint { margin-left: 14px; color: var(--faint); }
 .photo-info-bar > .photo-info-hint { margin-left: 0; font-size: 11px; white-space: nowrap; }
 .photo-info-bar .mark-controls { gap: 8px; }
+/* Smaller marks in the slim bar; the padding keeps what you click the same size. */
+.photo-info-bar .mark-btn { padding: 3px 4px; }
+.photo-info-bar .mark-btn svg { width: 13px; height: 13px; }
+.photo-info-bar .mark-btn.swatch-btn { padding: 5px; }
+.photo-info-bar .mark-btn.swatch-btn span { width: 10px; height: 10px; }
 .mark-btn { color: var(--dim); }
 .mark-btn:hover { color: var(--text3); }
 .mark-btn.star.on { color: var(--text); }
@@ -1551,7 +1566,7 @@ body { font-variant-numeric: tabular-nums; min-width: 1200px; }
 .control-stages button[aria-pressed=true] { color: var(--text); border-bottom-color: var(--text); }
 /* Personal workspaces share the standard panel's neutral controls and section rhythm. */
 .workspace-menu { position: relative; }
-.workspace-menu-button { width: 32px; height: 30px; padding: 0; border-radius: 7px; background: var(--ctl); color: var(--text); }
+.workspace-menu-button { width: 32px; height: 28px; padding: 0; border-radius: 7px; background: var(--ctl); color: var(--text); }
 .workspace-menu-button[aria-expanded=true] { background: var(--hover); }
 .workspace-menu .workspace-menu-list { top: calc(100% + 6px); bottom: auto; left: auto; right: 0; z-index: 60; min-width: 240px; padding: 6px; }
 .workspace-menu .workspace-menu-list .menu-title { padding: 6px 10px; color: var(--text2); }
@@ -1629,14 +1644,14 @@ body { font-variant-numeric: tabular-nums; min-width: 1200px; }
 .workspace-editor .icon-btn:hover:not(:disabled) { background: var(--hover); color: var(--text); }
 .workspace-editor .icon-btn:disabled { opacity: .35; cursor: default; }
 .workspace-editor-body { display: grid; grid-template-columns: 250px minmax(0, 1fr); flex: 1; min-height: 0; }
-.workspace-library { display: flex; flex-direction: column; min-height: 0; padding: 16px 14px 0; background: var(--app); border-right: 1px solid var(--line); }
-.workspace-library h3 { display: flex; align-items: center; justify-content: space-between; margin: 0 0 12px; font-size: 13px; font-weight: 600; }
-.workspace-library h3 span { color: var(--muted); font-size: 11px; font-weight: 400; font-variant-numeric: tabular-nums; }
+.workspace-editor-library { display: flex; flex-direction: column; min-height: 0; padding: 16px 14px 0; background: var(--app); border-right: 1px solid var(--line); }
+.workspace-editor-library h3 { display: flex; align-items: center; justify-content: space-between; margin: 0 0 12px; font-size: 13px; font-weight: 600; }
+.workspace-editor-library h3 span { color: var(--muted); font-size: 11px; font-weight: 400; font-variant-numeric: tabular-nums; }
 .workspace-search { display: flex; align-items: center; gap: 7px; background: var(--ctl); border: 1px solid var(--border); border-radius: 6px; padding: 7px 8px; color: var(--muted); }
 .workspace-search:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
 .workspace-search input { min-width: 0; width: 100%; padding: 0; border: 0; outline: none; background: none; color: var(--text); font-size: 12px; }
 .workspace-search input::placeholder { color: var(--text2); opacity: 1; }
-.workspace-library > select { margin-top: 9px; }
+.workspace-editor-library > select { margin-top: 9px; }
 .workspace-add-hint { min-height: 32px; margin: 12px 0 0; color: var(--text2); font-size: 11px; overflow-wrap: anywhere; }
 .workspace-add-hint strong { color: var(--text); font-weight: 500; }
 .workspace-library-list { flex: 1; min-height: 0; overflow-y: auto; padding-bottom: 16px; }
@@ -1967,11 +1982,11 @@ select:not([multiple]):disabled { opacity: 0.4; cursor: default; }
 .strip-space { flex: none; }
 
 /* Look Creator: a header bar over three columns (LUT browser, preview, adjustments). */
-/* The same 44px chrome as .topbar in the other views. */
-.app.app-look-editor { grid-template-rows: 44px minmax(0, 1fr); }
-.look-header { height: 44px; display: flex; align-items: center; gap: 12px; padding: 0 12px 0 20px; background: var(--panel); border-bottom: 1px solid var(--line); min-width: 0; }
+/* The same row as .topbar in the other views. */
+.app.app-look-editor { grid-template-rows: var(--topbar-h) minmax(0, 1fr); }
+.look-header { height: var(--topbar-h); display: flex; align-items: center; gap: 12px; padding: 0 12px 0 calc(12px + var(--window-buttons)); background: var(--panel); border-bottom: 1px solid var(--line); min-width: 0; }
 .look-cancel-wrap { position: relative; }
-.look-cancel { height: 30px; padding: 0 12px; border-radius: 7px; border: 1px solid var(--border); background: transparent; color: var(--text2); font-size: 12px; cursor: pointer; }
+.look-cancel { height: 28px; padding: 0 12px; border-radius: 7px; border: 1px solid var(--border); background: transparent; color: var(--text2); font-size: 12px; cursor: pointer; }
 .look-cancel:hover { background: var(--hover); }
 .look-confirm { position: absolute; top: 38px; left: 0; z-index: 60; width: 250px; padding: 12px; border-radius: 8px; background: var(--pop); border: 1px solid var(--border); box-shadow: var(--shadow); font-size: 12px; }
 .look-confirm p { margin: 0 0 10px; color: var(--text2); }
@@ -2259,12 +2274,14 @@ button.keyword-name:hover { color: var(--text); }
 @keyframes library-opening-turn { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .library-opening-mark { animation: none; } }
 
-/* Compact chrome: one 44px header in every view (Library also has 40px filters + a 32px bottom bar). */
-.app:has(> .topbar) { grid-template-rows: 44px minmax(0, 1fr); }
-.app:has(> .topbar-import) { grid-template-rows: 46px minmax(0, 1fr); }
+/* Compact chrome: one row in every view, which is also the window's title bar (windowchrome.ts), with
+   28px controls. Library also has 40px filters + a 32px bottom bar. */
+:root[data-window-buttons] { --window-buttons: 80px; }
+.app:has(> .topbar) { grid-template-rows: var(--topbar-h) minmax(0, 1fr); }
 .app.app-loupe-fullscreen { grid-template-rows: minmax(0, 1fr); }
-.topbar { height: 44px; min-height: 44px; padding: 0 12px 0 20px; gap: 12px; background: var(--panel); }
-.topbar.topbar-import { height: 46px; min-height: 46px; border-top: 2px solid var(--accent); }
+.topbar { height: var(--topbar-h); min-height: var(--topbar-h); padding: 0 12px 0 calc(12px + var(--window-buttons)); gap: 12px; background: var(--panel); }
+.topbar.topbar-import { box-shadow: inset 0 2px 0 var(--accent); }
+.library-fullscreen .cull-header { padding-left: calc(12px + var(--window-buttons)); }
 .topbar .views { padding: 2px; border-radius: 7px; gap: 0; background: var(--ctl); }
 .topbar .views button { height: 24px; padding: 0 12px; border-radius: 5px; font-size: 12px; }
 .topbar .views button[aria-pressed=true] { background: var(--sel); }
@@ -2281,7 +2298,7 @@ button.keyword-name:hover { color: var(--text); }
 .breadcrumb-separator { color: var(--faint); }
 .compact-source .library-icon-button { width: 28px; height: 28px; }
 .topbar .top-actions { gap: 12px; flex-shrink: 0; }
-.topbar .btn { height: 30px; padding: 0 12px; border-radius: 7px; font-size: 12px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap; }
+.topbar .btn { height: 28px; padding: 0 12px; border-radius: 7px; font-size: 12px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap; }
 .topbar .import-button { border: 1px solid var(--border); background: transparent; }
 .sync-button { border-color: transparent; }
 .sync-new-count, .topbar-import .import-button > span { color: var(--muted); font-variant-numeric: tabular-nums; }

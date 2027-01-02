@@ -48,7 +48,7 @@ export function TopBar() {
     return () => window.removeEventListener('emulsion:sync-folder', sync);
   }, []);
   return <>
-    <header className={`topbar${s.view === 'library' ? ' topbar-library' : ''}${importing ? ' topbar-import' : ''}`}>
+    <header className={`topbar${s.view === 'library' ? ' topbar-library' : ''}${importing ? ' topbar-import' : ''}`} data-tauri-drag-region="deep">
       <div className="brand">
         <img className="brand-mark" src="/brand/logo-tile.png" alt="" draggable={false} />
         <span className="brand-name">Emulsion</span>

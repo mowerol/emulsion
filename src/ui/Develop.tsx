@@ -471,8 +471,8 @@ export function Develop() {
     : resolveFrame(recipe, src?.frame);
   // The shown frame's full-resolution size, which zoom and pan measure in.
   const [frameW, frameH] = src ? orientedSize(frame, src.fullW, src.fullH).map((v, i) => v * (i ? frame.h : frame.w)) : [1, 1];
-  // Cropping fits the photo at the size every tool shows it, so it doesn't jump: the stage's padding
-  // holds the handles (they reach 12 px past the photo) and catches the drags outside it that turn it.
+  // Cropping fits the photo at the size every tool shows it, so it doesn't jump: the handles sit
+  // inside its edge, and the stage around it catches the drags that turn it.
   const current: Layout | null =
     src && box.w > 2 && box.h > 2 ? layout(cropping ? FIT : zoom, box.w, box.h, dpr(), frameW, frameH) : null;
   const viewKey = current ? `${current.pxW}x${current.pxH}:${current.view.x},${current.view.y},${current.view.w},${current.view.h}` : '';
