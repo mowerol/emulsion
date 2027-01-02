@@ -192,10 +192,10 @@ export function LookCreatorHeader() {
     window.addEventListener('keydown', down);
     return () => window.removeEventListener('keydown', down);
   }, []);
-  return <header className="look-header">
+  return <header className="look-header" data-tauri-drag-region="deep">
     <div className="look-cancel-wrap">
       <button type="button" className="look-cancel" disabled={saving} onClick={cancel}>Cancel</button>
-      {confirming && <div className="look-confirm" role="alertdialog" aria-label="Discard changes">
+      {confirming && <div className="look-confirm" data-tauri-drag-region="false" role="alertdialog" aria-label="Discard changes">
         <p>Discard the changes to this look?</p>
         <div><button type="button" className="btn" autoFocus onClick={() => setConfirming(false)}>Keep editing</button><button type="button" className="btn danger" onClick={() => endLookEdit()}>Discard</button></div>
       </div>}

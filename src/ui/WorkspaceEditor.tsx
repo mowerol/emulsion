@@ -182,7 +182,7 @@ export function WorkspaceEditor({ onClose, creating = false }: { onClose: () => 
       <button type="button" className="icon-btn" aria-label="Cancel workspace changes" onClick={onClose}><X size={18} /></button>
     </header>
     <div className="workspace-editor-body">
-      <aside className="workspace-library" aria-label="Group library">
+      <aside className="workspace-editor-library" aria-label="Group library">
         <h3>Editing groups <span>{WORKSPACE_GROUPS.length}</span></h3>
         <label className="workspace-search"><Search size={15} aria-hidden="true" /><input type="search" aria-label="Search groups" placeholder="Find a group or control…" value={query} onChange={e => setQuery(e.target.value)} /></label>
         <p className="workspace-add-hint">Add or move a whole group to <strong>{tab.name || 'this tab'}</strong>.</p>

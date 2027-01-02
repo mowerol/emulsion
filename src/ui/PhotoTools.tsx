@@ -82,18 +82,18 @@ export const PhotoTools = memo(function PhotoTools({ scale, zoomLabel, onZoom, o
           pressedAt.current = null;
           if (at === null || performance.now() - at < PEEK_MS) toggle('full');
         }}>
-        <Eye size={18} strokeWidth={1.75} aria-hidden="true" />
+        <Eye size={16} strokeWidth={1.75} aria-hidden="true" />
       </button>
       <button type="button" className="tool-icon" disabled={!ready || cropping} aria-label="Split" data-tip="Split before and after (Y)" aria-pressed={before === 'split'} onClick={() => toggle('split')}>
-        <Columns2 size={18} strokeWidth={1.75} aria-hidden="true" />
+        <Columns2 size={16} strokeWidth={1.75} aria-hidden="true" />
       </button>
       <button type="button" className="tool-icon" disabled={!canComparePhotos} aria-label="Compare photos" data-tip="Compare photos (⇧C)"
         aria-pressed={comparingPhotos} onClick={toggleDevelopCompare}>
-        <GalleryHorizontal size={18} strokeWidth={1.75} aria-hidden="true" />
+        <GalleryHorizontal size={16} strokeWidth={1.75} aria-hidden="true" />
       </button>
       {onJpeg && <button type="button" className="tool-icon" disabled={!ready || cropping || !!jpegBlocked && !jpegOn} aria-label="Camera JPEG"
         data-tip={jpegBlocked ?? 'Compare with the camera JPEG (K)'} aria-pressed={!!jpegOn} onClick={onJpeg}>
-        <Camera size={18} strokeWidth={1.75} aria-hidden="true" />
+        <Camera size={16} strokeWidth={1.75} aria-hidden="true" />
       </button>}
     </div>
 
@@ -102,13 +102,13 @@ export const PhotoTools = memo(function PhotoTools({ scale, zoomLabel, onZoom, o
         const t = TOOLS.find(x => x.id === id)!;
         const Icon = ICONS[id];
         return <button key={id} type="button" className="tool-icon" aria-label={t.name} data-tip={`${t.name} (${t.key})`} aria-pressed={tool === id || (id === 'crop' && tool === 'straighten')} disabled={disabled(id)} onClick={() => chooseTool(id)}>
-          <Icon size={18} strokeWidth={1.75} aria-hidden="true" />
+          <Icon size={16} strokeWidth={1.75} aria-hidden="true" />
         </button>;
       })}
     </div>
 
     <div className="tool-zoom" role="group" aria-label="Zoom" ref={zoomRef}>
-      <button type="button" className="tool-icon small" disabled={zoomOff} aria-label="Zoom out" data-tip="Zoom out (−)" onClick={() => onStep(-1)}><Minus size={16} aria-hidden="true" /></button>
+      <button type="button" className="tool-icon small" disabled={zoomOff} aria-label="Zoom out" data-tip="Zoom out (−)" onClick={() => onStep(-1)}><Minus size={14} aria-hidden="true" /></button>
       <button type="button" className="tool-zoom-value" disabled={zoomOff} aria-haspopup="menu" aria-expanded={zoomMenu} aria-label={`Zoom level ${zoomLabel}`} onClick={() => setZoomMenu(!zoomMenu)}>
         <span>{zoomLabel}</span><ChevronDown size={14} aria-hidden="true" />
       </button>
@@ -117,7 +117,7 @@ export const PhotoTools = memo(function PhotoTools({ scale, zoomLabel, onZoom, o
           <span>{z.label}</span>{z.key && <kbd>{z.key}</kbd>}
         </button>)}
       </div>}
-      <button type="button" className="tool-icon small" disabled={zoomOff} aria-label="Zoom in" data-tip="Zoom in (+)" onClick={() => onStep(1)}><Plus size={16} aria-hidden="true" /></button>
+      <button type="button" className="tool-icon small" disabled={zoomOff} aria-label="Zoom in" data-tip="Zoom in (+)" onClick={() => onStep(1)}><Plus size={14} aria-hidden="true" /></button>
     </div>
   </div>
   {/* Crop's options dock as a second row under the bar, never over the photo. */}

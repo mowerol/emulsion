@@ -618,8 +618,9 @@ listings with the imported index. Scans run on folder selection, visible folder 
 window focus; Sync rechecks before applying changes. An unavailable root is an error, and a
 partial scan cannot mark entries as missing. There is no filesystem watcher.
 
-`ui/TopBar.tsx` owns the compact source breadcrumb and Sync dialog. The Library has 44 px of
-header, 40 px of filters and a single 32 px bottom bar. Import is a full-window mode with a disk
+`ui/TopBar.tsx` owns the compact source breadcrumb and Sync dialog. On macOS the top bar
+is also the window's title bar (`ui/windowchrome.ts` leaves room for the window buttons, except in
+fullscreen). The Library has 40 px of header, 40 px of filters and a single 32 px bottom bar. Import is a full-window mode with a disk
 sidebar and a virtualized checkbox grid. `library/importer.ts` holds its temporary selection and
 presentation options. Cancel/Escape restores the prior Library source, selection and undo
 history; completion records only new additions and returns to the imported folder. Originals

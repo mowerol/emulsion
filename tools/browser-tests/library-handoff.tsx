@@ -57,7 +57,7 @@ async function main() {
   const check = (text: string) => [...document.querySelectorAll<HTMLLabelElement>('label')].find(l => l.textContent?.includes(text))!.querySelector<HTMLInputElement>('input')!;
   const rect = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
   assert(store.useApp.getState().photos.length === 40, 'Library membership changed on open');
-  assert(Math.round(rect('.topbar').height) === 44, 'Header must be 44px');
+  assert(Math.round(rect('.topbar').height) === 40, 'Header must be 40px');
   assert(Math.round(rect('.library-bar').height) === 40, 'Filters must be 40px');
   assert(Math.round(rect('.library-bottom-bar').height) === 32, 'Bottom bar must be 32px');
   assert(Math.round(rect('.folder-directory').width) === 250, 'Sidebar must be 250px');

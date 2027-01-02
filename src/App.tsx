@@ -32,6 +32,7 @@ import { Library, gridColumns } from './ui/Library';
 import { Panel } from './ui/Panel';
 import { requestFolderSync, selectAllImports } from './ui/Folders';
 import { TopBar, chooseFolder } from './ui/TopBar';
+import { watchWindowButtons } from './ui/windowchrome';
 import { LookCreatorHeader, LookLutColumn, LookPreviewFooter } from './ui/LookCreator';
 import { FujiSimColumn } from './ui/FujiEditor';
 import { LookTestStrip } from './ui/LookTestStrip';
@@ -265,6 +266,7 @@ export default function App() {
   const workflow = !editingLook && layout === 'workflow' && view === 'develop' && hasFolder;
   const theme = usePrefs(p => p.theme);
   useEffect(() => { document.documentElement.dataset.theme = theme; }, [theme]);
+  useEffect(watchWindowButtons, []);
 
   return (
     <div className={`app${editingLook ? ' app-look-editor' : ''}${fullscreen ? ' app-loupe-fullscreen' : ''}${view === 'library' ? ' app-library' : ''}${importing ? ' app-import' : ''}`}>
